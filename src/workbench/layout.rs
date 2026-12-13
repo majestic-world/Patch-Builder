@@ -4,6 +4,7 @@ use gpui::{
 };
 
 use super::theme::Theme;
+use super::titlebar::TITLE_HEIGHT;
 use super::{Action, FocusNext, FocusPrevious, Folder, Workbench};
 use crate::desktop::{MONO_FONT, UI_FONT};
 use crate::format;
@@ -34,7 +35,9 @@ impl Render for Workbench {
                 }),
             )
             .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && view.session.notice().is_some() {
+                if view.menu_key(&event.keystroke.key, window, cx) {
+                    cx.stop_propagation();
+                } else if event.keystroke.key == "escape" && view.session.notice().is_some() {
                     view.act(Action::Dismiss, window, cx);
                     cx.stop_propagation();
                 }
@@ -57,12 +60,16 @@ impl Render for Workbench {
                         row.child(build_plan(impact, theme))
                     }),
             )
+            .when(self.menu.open, |root| {
+                root.child(self.menu_panel(theme, cx))
+            })
             .when_some(self.session.notice(), |root, notice| {
                 root.child(
                     div()
                         .id("notice-scrim")
                         .absolute()
                         .inset_0()
+                        .top(px(TITLE_HEIGHT))
                         .occlude()
                         .flex()
                         .items_center()
@@ -114,7 +121,8 @@ impl Render for Workbench {
 }
 
 impl Workbench {
-    fn move_focus(&self, backward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_focus(&mut self, backward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
         if self.session.notice().is_some() {
             window.focus(self.focus_for(Action::Dismiss), cx);
         } else if backward {
@@ -146,34 +154,15 @@ impl Workbench {
             .flex_col()
             .child(
                 div()
-                    .h(px(72.))
-                    .px(px(24.))
+                    .h(px(TITLE_HEIGHT))
+                    .pl(px(12.))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
                     .border_b_1()
                     .border_color(theme.border)
                     .bg(theme.panel)
-                    .child(icon("icons/logo-mark.svg", theme.accent, 32.))
-                    .child(
-                        div()
-                            .text_size(px(19.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Patch Builder"),
-                    )
-                    .when(activity == Activity::Preview, |row| {
-                        row.child(
-                            div()
-                                .rounded(px(5.))
-                                .px(px(8.))
-                                .py(px(3.))
-                                .text_size(px(12.))
-                                .bg(theme.selected)
-                                .text_color(theme.accent)
-                                .child("Preview"),
-                        )
-                    })
-                    .child(div().flex_1())
+                    .child(self.title_button(theme, cx))
+                    .child(self.title_drag_area(theme))
                     .child(
                         self.button(
                             Action::Appearance,
@@ -199,7 +188,7 @@ impl Workbench {
                             19.,
                         )),
                     )
-                    .child(div().w(px(1.)).h(px(22.)).mx(px(6.)).bg(theme.border))
+                    .child(div().w(px(10.)))
                     .child(self.operation(
                         Action::Rescan,
                         "Rescan",
@@ -208,6 +197,7 @@ impl Workbench {
                         theme,
                         cx,
                     ))
+                    .child(div().w(px(8.)))
                     .child(self.operation(
                         Action::Build,
                         "Build",
@@ -215,7 +205,11 @@ impl Workbench {
                         activity == Activity::Building,
                         theme,
                         cx,
-                    )),
+                    ))
+                    .child(div().w(px(20.)))
+                    .when(cfg!(windows), |bar| {
+                        bar.child(super::titlebar::controls(window, theme))
+                    }),
             )
             .child(
                 div()
@@ -385,8 +379,8 @@ impl Workbench {
             label.into()
         };
         self.button(action, label.clone(), theme, cx)
-            .w(px(if running { 148. } else { 116. }))
-            .h(px(38.))
+            .w(px(if running { 148. } else { 104. }))
+            .h(px(34.))
             .font_weight(FontWeight::SEMIBOLD)
             .flex_none()
             .relative()
@@ -445,6 +439,8 @@ impl Workbench {
             Action::Appearance => "appearance",
             Action::Sort => "sort",
             Action::Dismiss => "dismiss-notice",
+            Action::Menu => "app-menu",
+            Action::Exit => "exit",
         };
         let label = label.into();
         let button = div()
@@ -495,7 +491,11 @@ impl Workbench {
                     theme.hover
                 })
             })
-            .on_click(cx.listener(move |view, _, window, cx| view.act(action, window, cx)))
+            // An open menu already closes on mouse-down outside the popup, including its trigger.
+            .when(action != Action::Menu || !self.menu.open, |button| {
+                button
+                    .on_click(cx.listener(move |view, _, window, cx| view.act(action, window, cx)))
+            })
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                 let _ = entity.update(cx, |view, cx| view.act(action, window, cx));
             })

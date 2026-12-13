@@ -12,7 +12,11 @@ use rfd::AsyncFileDialog;
 #[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(windows)]
-use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows_sys::Win32::{
+    Foundation::HWND,
+    Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+    UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync},
+};
 
 pub const UI_FONT: &str = "Inter";
 pub const MONO_FONT: &str = "JetBrains Mono";
@@ -32,17 +36,21 @@ icons!(
     "chevron-right",
     "chevron-up",
     "chevrons-up-down",
+    "close",
     "compare",
     "empty-folder",
     "file",
     "folder",
     "folder-filled",
     "logo-mark",
+    "maximize",
+    "minimize",
     "moon",
     "more",
     "package",
     "play",
     "refresh",
+    "restore",
     "sun",
 );
 
@@ -94,11 +102,32 @@ pub fn window_options(title: &str, cx: &App) -> WindowOptions {
         window_min_size: Some(size(px(1040.), px(600.))),
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from(title.to_owned())),
-            appears_transparent: false,
+            appears_transparent: cfg!(windows),
             traffic_light_position: None,
         }),
         ..Default::default()
     }
+}
+
+#[cfg(windows)]
+fn hwnd(window: &Window) -> Option<HWND> {
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as HWND),
+        _ => None,
+    }
+}
+
+pub fn toggle_zoom(window: &Window) {
+    // GPUI's Windows zoom implementation only maximizes, even on a maximized window.
+    #[cfg(windows)]
+    if window.is_maximized()
+        && let Some(handle) = hwnd(window)
+    {
+        // SAFETY: GPUI owns this live HWND; no pointers outlive the call.
+        unsafe { ShowWindowAsync(handle, SW_RESTORE) };
+        return;
+    }
+    window.zoom_window();
 }
 
 pub fn set_appearance(_window: &Window, cx: &App, dark: bool) {
@@ -108,15 +137,13 @@ pub fn set_appearance(_window: &Window, cx: &App, dark: bool) {
         WindowAppearance::Light
     }));
     #[cfg(windows)]
-    if let Ok(handle) = HasWindowHandle::window_handle(_window)
-        && let RawWindowHandle::Win32(handle) = handle.as_raw()
-    {
+    if let Some(handle) = hwnd(_window) {
         let dark = i32::from(dark);
         // SAFETY: GPUI owns this live HWND and DWM reads a single BOOL of the supplied size.
         // Earlier Windows versions can decline the attribute; the native frame then uses the OS theme.
         unsafe {
             DwmSetWindowAttribute(
-                handle.hwnd.get() as _,
+                handle,
                 DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
                 (&raw const dark).cast(),
                 size_of::<i32>() as u32,

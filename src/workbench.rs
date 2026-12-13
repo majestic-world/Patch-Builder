@@ -3,6 +3,7 @@
 mod files;
 mod layout;
 mod theme;
+mod titlebar;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,8 @@ enum Action {
     Appearance,
     Sort,
     Dismiss,
+    Menu,
+    Exit,
 }
 
 #[derive(Clone, Copy)]
@@ -82,7 +85,7 @@ impl Folder {
 
 actions!(patch_builder, [FocusNext, FocusPrevious]);
 
-const ACTIONS: [Action; 9] = [
+const ACTIONS: [Action; 11] = [
     Action::Source,
     Action::UpdateTree,
     Action::Rescan,
@@ -92,6 +95,8 @@ const ACTIONS: [Action; 9] = [
     Action::Appearance,
     Action::Sort,
     Action::Dismiss,
+    Action::Menu,
+    Action::Exit,
 ];
 
 struct Workbench {
@@ -100,6 +105,7 @@ struct Workbench {
     focus: [FocusHandle; ACTIONS.len()],
     root_focus: FocusHandle,
     notice_origin: Option<FocusHandle>,
+    menu: titlebar::Menu,
 }
 
 pub fn run(in_preview: bool) {
@@ -138,7 +144,14 @@ pub fn run(in_preview: bool) {
                             focus: ACTIONS.map(|_| cx.focus_handle().tab_stop(true)),
                             root_focus: cx.focus_handle(),
                             notice_origin: None,
+                            menu: titlebar::Menu::new(cx),
                         };
+                        cx.observe_window_activation(window, |view, window, cx| {
+                            if !window.is_window_active() {
+                                view.close_menu(window, cx);
+                            }
+                        })
+                        .detach();
                         desktop::set_appearance(window, cx, view.session.settings.dark_theme);
                         window.focus(&view.root_focus, cx);
                         if !in_preview {
@@ -172,7 +185,7 @@ impl Workbench {
             Action::Build => self.session.can_build(),
             Action::Blake3 => idle && algorithm != HashAlgorithm::Blake3,
             Action::Crc32 => idle && algorithm != HashAlgorithm::Crc32,
-            Action::Appearance => true,
+            Action::Appearance | Action::Menu | Action::Exit => true,
             Action::Sort => self.comparison.has_rows(),
             Action::Dismiss => false,
         }
@@ -182,7 +195,12 @@ impl Workbench {
         if !self.available(action) {
             return;
         }
+        if action != Action::Menu {
+            self.close_menu(window, cx);
+        }
         match action {
+            Action::Menu => self.toggle_menu(window, cx),
+            Action::Exit => window.remove_window(),
             Action::Source => self.pick_folder(Folder::Source, window, cx),
             Action::UpdateTree => self.pick_folder(Folder::UpdateTree, window, cx),
             Action::Rescan => self.scan(Some(action), window, cx),
@@ -223,9 +241,9 @@ impl Workbench {
     }
 
     fn refresh(&mut self, origin: Option<Action>, window: &mut Window, cx: &mut Context<Self>) {
-        let dismiss = self.focus_for(Action::Dismiss);
         if self.session.notice().is_some() {
-            if !dismiss.is_focused(window) {
+            self.close_menu(window, cx);
+            if !self.focus_for(Action::Dismiss).is_focused(window) {
                 self.notice_origin = origin
                     .map(|action| self.focus_for(action).clone())
                     .or_else(|| window.focused(cx));
