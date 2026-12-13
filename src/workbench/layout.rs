@@ -284,7 +284,7 @@ impl Workbench {
                             move |_, cx| cx.new(|_| PathTooltip(path.clone(), theme)).into()
                         })
                     })
-                    .child(icon("icons/folder.svg", theme.accent, 18.))
+                    .child(icon("icons/folder.svg", theme.muted, 18.))
                     .child(
                         div()
                             .min_w_0()

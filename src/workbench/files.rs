@@ -274,7 +274,7 @@ impl Workbench {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .child(icon("icons/empty-folder.svg", theme.accent, 224.).h(px(136.)))
+                    .child(icon("icons/empty-folder.svg", theme.muted, 224.).h(px(136.)))
                     .child(
                         div()
                             .mt(px(16.))
@@ -490,7 +490,7 @@ impl Workbench {
                         } else {
                             "icons/folder.svg"
                         },
-                        theme.accent,
+                        theme.muted,
                         15.,
                     ))
                     .child(
