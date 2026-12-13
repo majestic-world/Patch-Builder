@@ -21,10 +21,8 @@ impl Render for Workbench {
             .size_full()
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .p(px(20.))
             .font_family(UI_FONT)
-            .text_size(px(13.))
+            .text_size(px(14.))
             .text_color(theme.text)
             .bg(theme.canvas)
             .on_action(
@@ -47,15 +45,17 @@ impl Render for Workbench {
                     .min_h_0()
                     .flex_1()
                     .flex()
-                    .items_start()
-                    .gap(px(14.))
+                    .mx(px(24.))
+                    .mb(px(24.))
+                    .overflow_hidden()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.panel)
                     .child(self.comparison_panel(theme, cx))
-                    .child(build_plan(
-                        self.session.impact.as_ref(),
-                        self.session.activity,
-                        self.session.can_scan(),
-                        theme,
-                    )),
+                    .when_some(self.session.impact.as_ref(), |row, impact| {
+                        row.child(build_plan(impact, theme))
+                    }),
             )
             .when_some(self.session.notice(), |root, notice| {
                 root.child(
@@ -79,15 +79,16 @@ impl Render for Workbench {
                                 .max_h_full()
                                 .flex()
                                 .flex_col()
-                                .gap(px(14.))
-                                .p(px(20.))
-                                .rounded(px(9.))
+                                .gap(px(16.))
+                                .p(px(24.))
+                                .rounded(px(12.))
                                 .border_1()
                                 .border_color(theme.control_border)
                                 .bg(theme.panel)
                                 .child(
                                     div()
-                                        .text_size(px(17.))
+                                        .text_size(px(19.))
+                                        .text_color(theme.danger)
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(notice.title),
                                 )
@@ -143,23 +144,36 @@ impl Workbench {
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(12.))
             .child(
                 div()
+                    .h(px(72.))
+                    .px(px(24.))
                     .flex()
                     .items_center()
-                    .gap(px(9.))
-                    .child(icon("icons/logo-mark.svg", theme.accent, 22.))
+                    .gap(px(10.))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .bg(theme.panel)
+                    .child(icon("icons/logo-mark.svg", theme.accent, 32.))
                     .child(
                         div()
-                            .flex_1()
-                            .text_size(px(17.))
+                            .text_size(px(19.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Patch Builder"),
                     )
                     .when(activity == Activity::Preview, |row| {
-                        row.child(div().text_color(theme.muted).child("Preview"))
+                        row.child(
+                            div()
+                                .rounded(px(5.))
+                                .px(px(8.))
+                                .py(px(3.))
+                                .text_size(px(12.))
+                                .bg(theme.selected)
+                                .text_color(theme.accent)
+                                .child("Preview"),
+                        )
                     })
+                    .child(div().flex_1())
                     .child(
                         self.button(
                             Action::Appearance,
@@ -171,6 +185,10 @@ impl Workbench {
                             theme,
                             cx,
                         )
+                        .size(px(36.))
+                        .px_0()
+                        .bg(theme.panel)
+                        .border_color(theme.panel)
                         .child(icon(
                             if dark {
                                 "icons/sun.svg"
@@ -178,18 +196,10 @@ impl Workbench {
                                 "icons/moon.svg"
                             },
                             theme.muted,
-                            16.,
+                            19.,
                         )),
-                    ),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_end()
-                    .gap(px(10.))
-                    .child(self.path_field(Folder::Source, theme, cx))
-                    .child(self.path_field(Folder::UpdateTree, theme, cx))
+                    )
+                    .child(div().w(px(1.)).h(px(22.)).mx(px(6.)).bg(theme.border))
                     .child(self.operation(
                         Action::Rescan,
                         "Rescan",
@@ -205,7 +215,23 @@ impl Workbench {
                         activity == Activity::Building,
                         theme,
                         cx,
-                    ))
+                    )),
+            )
+            .child(
+                div()
+                    .relative()
+                    .mx(px(24.))
+                    .my(px(20.))
+                    .flex()
+                    .items_end()
+                    .gap(px(14.))
+                    .child(self.path_field(Folder::Source, theme, cx))
+                    .child(div().h(px(44.)).flex().items_center().child(icon(
+                        "icons/arrow-right.svg",
+                        theme.muted,
+                        20.,
+                    )))
+                    .child(self.path_field(Folder::UpdateTree, theme, cx))
                     .when_some(focused_path, |row, path| {
                         row.child(
                             deferred(
@@ -228,8 +254,9 @@ impl Workbench {
         div()
             .flex()
             .items_center()
-            .gap(px(7.))
-            .child(div().mr(px(2.)).text_color(theme.muted).child("Hash"))
+            .gap(px(4.))
+            .text_size(px(13.))
+            .child(div().mr(px(4.)).text_color(theme.muted).child("Hashes"))
             .child(self.hash(Action::Blake3, "BLAKE3", algorithm.blake3(), theme, cx))
             .child(self.hash(Action::Crc32, "CRC32", algorithm.crc32(), theme, cx))
     }
@@ -241,16 +268,20 @@ impl Workbench {
             .flex_1()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(8.))
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.muted)
+                    .text_size(px(13.))
                     .child(folder.label()),
             )
             .child(
                 self.button(folder.action(), folder.picker_title(), theme, cx)
-                    .h(px(38.))
+                    .h(px(44.))
+                    .gap(px(10.))
+                    .px(px(14.))
+                    .bg(theme.panel)
+                    .border_color(theme.border)
                     .justify_start()
                     .aria_description(path.clone())
                     .when(!path.is_empty(), |button| {
@@ -259,14 +290,15 @@ impl Workbench {
                             move |_, cx| cx.new(|_| PathTooltip(path.clone(), theme)).into()
                         })
                     })
-                    .child(icon("icons/folder.svg", theme.muted, 16.))
+                    .child(icon("icons/folder.svg", theme.accent, 18.))
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
                             .text_ellipsis_middle()
-                            .font_family(MONO_FONT)
-                            .text_size(px(12.))
+                            .when(!path.is_empty(), |text| text.font_family(MONO_FONT))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_size(px(13.))
                             .text_color(if path.is_empty() {
                                 theme.muted
                             } else {
@@ -277,7 +309,8 @@ impl Workbench {
                             } else {
                                 path.clone()
                             }),
-                    ),
+                    )
+                    .child(icon("icons/more.svg", theme.muted, 18.)),
             )
     }
 
@@ -290,32 +323,32 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         self.button(action, label, theme, cx)
-            .h(px(26.))
+            .h(px(32.))
+            .px(px(8.))
+            .gap(px(8.))
+            .bg(theme.panel)
+            .border_color(theme.panel)
+            .text_color(if checked { theme.text } else { theme.muted })
             .role(Role::CheckBox)
             .aria_toggled(if checked {
                 Toggled::True
             } else {
                 Toggled::False
             })
-            .when(checked, |button| {
-                button.bg(theme.selected).text_color(theme.text)
-            })
             .child(
                 div()
                     .flex_none()
-                    .size(px(13.))
-                    .rounded(px(3.))
+                    .size(px(16.))
+                    .rounded(px(4.))
                     .border_1()
-                    .border_color(theme.control_border)
+                    .border_color(theme.disabled)
                     .when(checked, |mark| {
                         mark.bg(theme.accent)
                             .border_color(theme.accent)
-                            .text_color(theme.accent_ink)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(10.))
-                            .child("✓")
+                            .child(icon("icons/check.svg", theme.accent_ink, 12.))
                     }),
             )
             .child(label)
@@ -331,25 +364,36 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let percent = self.session.progress;
-        let primary = action == Action::Build;
-        let enabled = self.available(action);
+        let ink = if !self.available(action) {
+            theme.disabled
+        } else if self.primary(action) {
+            theme.accent_ink
+        } else {
+            theme.text
+        };
         let label: SharedString = if running {
             format!(
                 "{}… {percent}%",
-                if primary { "Building" } else { "Scanning" }
+                if action == Action::Build {
+                    "Building"
+                } else {
+                    "Scanning"
+                }
             )
             .into()
         } else {
             label.into()
         };
         self.button(action, label.clone(), theme, cx)
-            .w(px(118.))
+            .w(px(if running { 148. } else { 116. }))
             .h(px(38.))
+            .font_weight(FontWeight::SEMIBOLD)
             .flex_none()
             .relative()
             .overflow_hidden()
             .when(running, |button| {
                 button
+                    .text_color(theme.text)
                     .role(Role::ProgressIndicator)
                     .aria_label(label.clone())
                     .aria_min_numeric_value(0.)
@@ -370,20 +414,18 @@ impl Workbench {
                     .relative()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .when(!running, |content| {
-                        content.child(icon(
-                            glyph,
-                            if primary && enabled {
-                                theme.accent_ink
-                            } else {
-                                theme.muted
-                            },
-                            15.,
-                        ))
-                    })
+                    .gap(px(8.))
+                    .when(!running, |content| content.child(icon(glyph, ink, 16.)))
                     .child(label),
             )
+    }
+
+    fn primary(&self, action: Action) -> bool {
+        match action {
+            Action::Build | Action::Dismiss => true,
+            Action::Rescan => !self.session.can_build(),
+            _ => false,
+        }
     }
 
     pub(super) fn button(
@@ -410,13 +452,13 @@ impl Workbench {
             .accessibility_id(id)
             .role(Role::Button)
             .aria_label(label.clone())
-            .h(px(31.))
-            .px(px(10.))
+            .h(px(36.))
+            .px(px(14.))
             .flex()
             .items_center()
             .justify_center()
             .gap(px(6.))
-            .rounded(px(5.))
+            .rounded(px(8.))
             .border_1()
             .border_color(theme.control_border)
             .bg(theme.raised)
@@ -424,12 +466,12 @@ impl Workbench {
         if !self.available(action) {
             return button
                 .aria_label(format!("{label} (unavailable)"))
-                .bg(theme.panel)
+                .bg(theme.raised)
                 .border_color(theme.border)
-                .text_color(theme.muted);
+                .text_color(theme.disabled);
         }
         let entity = cx.weak_entity();
-        let primary = action == Action::Build;
+        let primary = self.primary(action);
         button
             .track_focus(self.focus_for(action))
             .cursor_pointer()
@@ -490,49 +532,7 @@ pub(super) fn icon(path: &'static str, color: gpui::Rgba, size: f32) -> gpui::Sv
         .size(px(size))
 }
 
-fn build_plan(
-    impact: Option<&Impact>,
-    activity: Activity,
-    can_scan: bool,
-    theme: Theme,
-) -> Stateful<Div> {
-    let panel = div()
-        .id("build-plan")
-        .role(Role::Region)
-        .aria_label("Build plan")
-        .flex_none()
-        .w(px(294.))
-        .flex()
-        .flex_col()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
-        .child(
-            div()
-                .px(px(16.))
-                .py(px(12.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Build plan"),
-        );
-    let Some(impact) = impact else {
-        let hint = if activity == Activity::Scanning {
-            "The Plan will appear when Scan finishes."
-        } else if can_scan {
-            "Run Rescan to see what Build will publish."
-        } else {
-            "Choose both folders to see what Build will publish."
-        };
-        return panel.child(
-            div()
-                .id("plan-hint")
-                .role(Role::Status)
-                .aria_label(hint)
-                .p(px(16.))
-                .text_color(theme.muted)
-                .child(hint),
-        );
-    };
+fn build_plan(impact: &Impact, theme: Theme) -> Stateful<Div> {
     let (status, version) = match (impact.publication.as_ref(), impact.before) {
         (Some(result), _) => (
             if result.manifest_written {
@@ -551,10 +551,7 @@ fn build_plan(
             "Archive repair",
             format!("Manifest v{} stays", impact.after),
         ),
-        (None, Some(_)) => (
-            "Update tree is up to date",
-            format!("Manifest v{}", impact.after),
-        ),
+        (None, Some(_)) => ("Up to date", format!("Manifest v{}", impact.after)),
     };
     let summary = &impact.summary;
     let (label, rezipped, removed) = match &impact.publication {
@@ -565,71 +562,130 @@ fn build_plan(
             impact.to_remove,
         ),
     };
-    panel
+    div()
+        .id("build-plan")
+        .role(Role::Region)
+        .aria_label("Build plan")
+        .flex_none()
+        .w(px(316.))
+        .flex()
+        .flex_col()
+        .border_l_1()
+        .border_color(theme.border)
+        .bg(theme.raised)
         .child(
             div()
-                .id("manifest-outcome")
-                .role(Role::Status)
-                .aria_label(format!("{status}: {version}"))
-                .px(px(16.))
-                .pt(px(8.))
-                .pb(px(16.))
-                .bg(theme.raised)
-                .border_t_1()
+                .h(px(58.))
+                .flex_none()
+                .px(px(20.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
                 .border_b_1()
                 .border_color(theme.border)
-                .child(div().text_color(theme.muted).child(status))
-                .child(
-                    div()
-                        .mt(px(4.))
-                        .text_color(theme.accent)
-                        .text_size(px(20.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(version),
-                ),
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(icon("icons/package.svg", theme.muted, 19.))
+                .child("Build plan"),
         )
         .child(
             div()
-                .p(px(16.))
-                .flex()
-                .flex_col()
-                .gap(px(13.))
-                .child(stat(
-                    "Manifest contents",
-                    sized(summary.manifest_files, summary.manifest_bytes),
-                    theme.muted,
-                    theme,
-                ))
-                .child(stat(label, rezipped, theme.muted, theme))
-                .child(stat(
-                    if impact.publication.is_some() {
-                        "Available Archives"
-                    } else {
-                        "To reuse"
-                    },
-                    format::count(summary.reused_archives),
-                    theme.new,
-                    theme,
-                ))
-                .child(stat(
-                    if impact.publication.is_some() {
-                        "Removed"
-                    } else {
-                        "To remove"
-                    },
-                    format::count(removed),
-                    if removed > 0 {
-                        theme.danger
-                    } else {
-                        theme.muted
-                    },
-                    theme,
-                ))
+                .id("plan-details")
+                .min_h_0()
+                .overflow_y_scroll()
+                .p(px(20.))
+                .text_size(px(13.))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .id("manifest-outcome")
+                        .role(Role::Status)
+                        .aria_label(format!("{status}: {version}"))
+                        .text_color(if impact.has_work {
+                            theme.accent
+                        } else {
+                            theme.new
+                        })
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(status)
+                        .child(
+                            div()
+                                .mt(px(4.))
+                                .text_color(theme.text)
+                                .text_size(px(21.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(version),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(px(20.))
+                        .mb(px(16.))
+                        .child(stat(
+                            "Source",
+                            sized(summary.manifest_files, summary.manifest_bytes),
+                            theme.muted,
+                            theme,
+                        ))
+                        .when(summary.manifest_files > 0, |section| {
+                            section.child(
+                                div()
+                                    .mt(px(10.))
+                                    .h(px(6.))
+                                    .rounded_full()
+                                    .overflow_hidden()
+                                    .bg(theme.new)
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(
+                                                summary.rezip_files as f32
+                                                    / summary.manifest_files as f32,
+                                            ))
+                                            .bg(theme.accent),
+                                    ),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(stat(label, rezipped, theme.accent, theme))
+                        .child(stat(
+                            if impact.publication.is_some() {
+                                "Available archives"
+                            } else {
+                                "To reuse"
+                            },
+                            format::count(summary.reused_archives),
+                            theme.new,
+                            theme,
+                        ))
+                        .child(stat(
+                            if impact.publication.is_some() {
+                                "Removed"
+                            } else {
+                                "To remove"
+                            },
+                            format::count(removed),
+                            if removed > 0 {
+                                theme.danger
+                            } else {
+                                theme.muted
+                            },
+                            theme,
+                        )),
+                )
+                .child(
+                    div()
+                        .mt(px(20.))
+                        .pt(px(14.))
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .text_size(px(12.))
                         .text_color(theme.muted)
-                        .child("Sizes refer to Source files before compression."),
+                        .child("Sizes shown before compression."),
                 ),
         )
 }

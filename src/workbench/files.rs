@@ -14,8 +14,8 @@ use crate::format;
 use crate::session::Activity;
 use crate::tree::{NodeId, Row, RowKind, SortOrder, Tree};
 
-const ROW_HEIGHT: f32 = 29.;
-const STATUS_WIDTH: f32 = 102.;
+const ROW_HEIGHT: f32 = 34.;
+const STATUS_WIDTH: f32 = 120.;
 const SIZE_WIDTH: f32 = 94.;
 const HASH_WIDTH: f32 = 160.;
 
@@ -218,30 +218,82 @@ impl Workbench {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.panel)
             .child(
                 div()
-                    .h(px(42.))
-                    .px(px(13.))
+                    .h(px(58.))
+                    .pl(px(20.))
+                    .pr(px(12.))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Comparison"))
+                    .gap(px(10.))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(icon("icons/compare.svg", theme.muted, 19.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("File comparison"),
+                    )
                     .child(self.hash_controls(theme, cx)),
-            )
+            );
+        if !comparison.has_rows() {
+            let (title, hint) = match (
+                self.session.activity,
+                comparison.tree.is_some(),
+                self.session.can_scan(),
+            ) {
+                (Activity::Scanning, _, _) => (
+                    "Comparing files…",
+                    "Checking source files against the update manifest.",
+                ),
+                (_, true, _) => (
+                    "The source folder is empty",
+                    "Check the build plan for manifest changes and archive removals.",
+                ),
+                (_, _, true) => (
+                    "Ready to compare",
+                    "Select Rescan to see which files will change in the next build.",
+                ),
+                _ => (
+                    "Choose folders to compare",
+                    "Select the source and update tree above to start scanning.",
+                ),
+            };
+            return panel.child(
+                div()
+                    .id("comparison-status")
+                    .role(Role::Status)
+                    .aria_label(title)
+                    .aria_description(hint)
+                    .flex_1()
+                    .pb(px(32.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .child(icon("icons/empty-folder.svg", theme.accent, 224.).h(px(136.)))
+                    .child(
+                        div()
+                            .mt(px(16.))
+                            .text_size(px(21.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(div().mt(px(6.)).text_color(theme.muted).child(hint)),
+            );
+        }
+        panel
             .child(
                 div()
-                    .h(px(31.))
-                    .px(px(10.))
+                    .h(px(36.))
+                    .px(px(16.))
                     .flex_none()
                     .flex()
                     .items_center()
                     .border_b_1()
-                    .border_t_1()
                     .border_color(theme.border)
                     .bg(theme.raised)
                     .text_color(theme.muted)
@@ -260,45 +312,8 @@ impl Workbench {
                     )
                     .child(column(STATUS_WIDTH).child("Status"))
                     .child(column(SIZE_WIDTH).child("Size"))
-                    .child(column(HASH_WIDTH).child("Hash (source)")),
-            );
-        if !comparison.has_rows() {
-            let (title, hint) = match (
-                self.session.activity,
-                comparison.tree.is_some(),
-                self.session.can_scan(),
-            ) {
-                (Activity::Scanning, _, _) => (
-                    "Scanning the Source…",
-                    "Reading file hashes and comparing the current Manifest.",
-                ),
-                (_, true, _) => (
-                    "The Source has no files",
-                    "The Build plan includes any Manifest changes and Archive removals.",
-                ),
-                (_, _, true) => (
-                    "No comparison available",
-                    "Run Rescan to prepare a new Plan.",
-                ),
-                _ => (
-                    "Choose folders to start",
-                    "Select the Source and Update tree to run the first Scan.",
-                ),
-            };
-            return panel.child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(8.))
-                    .child(icon("icons/file.svg", theme.muted, 22.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_color(theme.muted).child(hint)),
-            );
-        }
-        panel
+                    .child(column(HASH_WIDTH).child("Source hash")),
+            )
             .child(
                 div()
                     .id("source-tree")
@@ -333,15 +348,15 @@ impl Workbench {
             )
             .child(
                 div()
-                    .h(px(29.))
+                    .h(px(36.))
                     .flex_none()
-                    .px(px(12.))
+                    .px(px(20.))
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .border_t_1()
                     .border_color(theme.border)
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted)
                     .child(div().flex_none().child(format!(
                         "{} {}",
@@ -388,8 +403,8 @@ impl Workbench {
             .items_center()
             .border_l_2()
             .border_color(if focused { theme.accent } else { theme.panel })
-            .pl(px(8.))
-            .pr(px(10.))
+            .pl(px(14.))
+            .pr(px(16.))
             .when(selected || focused, |element| {
                 element.bg(if selected {
                     theme.selected
@@ -496,7 +511,7 @@ impl Workbench {
                     .aria_description(format!("{status}; {size}; hash {hash}"))
                     .child(
                         name.gap(px(7.))
-                            .child(icon("icons/file.svg", theme.muted, 14.))
+                            .child(icon("icons/file.svg", theme.muted, 16.))
                             .child(div().min_w_0().text_ellipsis().child(row.name.clone())),
                     )
                     .child(
@@ -505,7 +520,7 @@ impl Workbench {
                             .items_center()
                             .gap(px(6.))
                             .text_color(ink)
-                            .child(div().size(px(5.)).rounded_full().bg(ink))
+                            .child(div().size(px(6.)).rounded_full().bg(ink))
                             .child(status),
                     )
                     .child(
@@ -516,7 +531,7 @@ impl Workbench {
                     .child(
                         column(HASH_WIDTH)
                             .font_family(MONO_FONT)
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(theme.muted)
                             .child(hash.clone()),
                     )
@@ -534,5 +549,5 @@ impl Workbench {
 }
 
 fn column(width: f32) -> Div {
-    div().w(px(width)).flex_none().text_size(px(12.))
+    div().w(px(width)).flex_none().text_size(px(13.))
 }

@@ -26,15 +26,21 @@ macro_rules! icons {
 }
 
 icons!(
+    "arrow-right",
+    "check",
     "chevron-down",
     "chevron-right",
     "chevron-up",
     "chevrons-up-down",
+    "compare",
+    "empty-folder",
     "file",
     "folder",
     "folder-filled",
     "logo-mark",
     "moon",
+    "more",
+    "package",
     "play",
     "refresh",
     "sun",
