@@ -1,8 +1,12 @@
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, Context, Div, FocusHandle, FontWeight, KeyDownEvent, Role, ScrollStrategy,
-    SharedString, Stateful, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AccessibleAction, Context, Div, FocusHandle, FontWeight, HitboxBehavior, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
+    ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window, canvas, div, fill,
+    point, prelude::*, px, uniform_list,
 };
 
 use super::layout::{PathTooltip, icon};
@@ -67,6 +71,7 @@ pub(super) struct Comparison {
     cursor: Option<usize>,
     selected_path: Option<SharedString>,
     scroll: UniformListScrollHandle,
+    thumb_grab: Rc<Cell<Option<Pixels>>>,
 }
 
 impl Comparison {
@@ -78,6 +83,7 @@ impl Comparison {
             cursor: None,
             selected_path: None,
             scroll: UniformListScrollHandle::new(),
+            thumb_grab: Rc::default(),
         }
     }
 
@@ -87,6 +93,7 @@ impl Comparison {
         self.cursor = None;
         self.selected_path = None;
         self.scroll = UniformListScrollHandle::new();
+        self.thumb_grab.set(None);
     }
 
     pub fn show(&mut self, files: &[ComparedFile], selected_path: Option<&str>) {
@@ -142,6 +149,99 @@ impl Comparison {
                 self.selected_path = tree.relative_path(row.node).map(SharedString::from)
             }
         }
+    }
+
+    fn scrollbar(&self, theme: Theme) -> impl IntoElement + use<> {
+        let scroll = self.scroll.0.borrow().base_handle.clone();
+        let grab = self.thumb_grab.clone();
+        // Prepaint after the list so that keyboard jumps, resizes and folded folders
+        // all use this frame's scroll limits, including on the first frame.
+        canvas(
+            move |bounds, window, _| {
+                let max = scroll.max_offset().y;
+                if max <= px(0.) {
+                    return None;
+                }
+                let hitbox = window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
+                Some((scroll, max, hitbox))
+            },
+            move |bounds, state, window, _| {
+                let Some((scroll, max, hitbox)) = state else {
+                    grab.set(None);
+                    return;
+                };
+                let track = bounds.inset(px(3.));
+                let height = track.size.height;
+                let fraction = bounds.size.height / (bounds.size.height + max);
+                let length = (height * fraction).max(px(32.));
+                let travel = height - length;
+                if travel <= px(0.) {
+                    return;
+                }
+                let mut thumb = track;
+                thumb.origin.y += travel * (-scroll.offset().y / max);
+                thumb.size.height = length;
+                let color = if grab.get().is_some() {
+                    theme.accent
+                } else if hitbox.is_hovered(window) {
+                    theme.muted
+                } else {
+                    theme.disabled
+                };
+                window.paint_quad(fill(bounds, theme.raised));
+                window.paint_quad(fill(thumb, color).corner_radii(px(4.)));
+
+                let seek = move |y: Pixels, anchor: Pixels| {
+                    let progress = ((y - track.top() - anchor) / travel).clamp(0., 1.);
+                    scroll.set_offset(point(px(0.), -max * progress));
+                };
+                let press = grab.clone();
+                let jump = seek.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase.bubble()
+                        && event.button == MouseButton::Left
+                        && hitbox.is_hovered(window)
+                    {
+                        let y = event.position.y;
+                        let anchor = if (thumb.top()..=thumb.bottom()).contains(&y) {
+                            y - thumb.top()
+                        } else {
+                            jump(y, length * 0.5);
+                            length * 0.5
+                        };
+                        press.set(Some(anchor));
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                });
+                // Keep dragging when the pointer leaves the narrow track.
+                let drag = grab.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase.capture()
+                        && let Some(anchor) = drag.get()
+                    {
+                        if event.dragging() {
+                            seek(event.position.y, anchor);
+                            cx.stop_propagation();
+                        } else {
+                            drag.set(None);
+                        }
+                        window.refresh();
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
+                    if phase.capture() && event.button == MouseButton::Left && grab.take().is_some()
+                    {
+                        window.refresh();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .w(px(14.))
     }
 
     fn navigate(&mut self, key: &str) -> bool {
@@ -319,6 +419,7 @@ impl Workbench {
                     .id("source-tree")
                     .role(Role::Tree)
                     .aria_label("Source files")
+                    .relative()
                     .min_h_0()
                     .min_w_0()
                     .flex_1()
@@ -344,7 +445,8 @@ impl Workbench {
                         )
                         .track_scroll(&comparison.scroll)
                         .size_full(),
-                    ),
+                    )
+                    .child(comparison.scrollbar(theme)),
             )
             .child(
                 div()
