@@ -42,6 +42,7 @@ icons!(
     "file",
     "folder",
     "folder-filled",
+    "info",
     "logo-mark",
     "maximize",
     "minimize",
@@ -51,7 +52,10 @@ icons!(
     "play",
     "refresh",
     "restore",
+    "reuse",
     "sun",
+    "trash",
+    "zip",
 );
 
 pub struct Assets;

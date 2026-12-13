@@ -2,6 +2,7 @@
 
 mod files;
 mod layout;
+mod plan;
 mod theme;
 mod titlebar;
 

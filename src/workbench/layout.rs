@@ -3,12 +3,12 @@ use gpui::{
     Toggled, Window, deferred, div, prelude::*, px, relative, rgba, svg,
 };
 
+use super::plan::build_plan;
 use super::theme::Theme;
 use super::titlebar::TITLE_HEIGHT;
 use super::{Action, FocusNext, FocusPrevious, Folder, Workbench};
 use crate::desktop::{MONO_FONT, UI_FONT};
-use crate::format;
-use crate::session::{Activity, Impact};
+use crate::session::Activity;
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -57,7 +57,12 @@ impl Render for Workbench {
                     .bg(theme.panel)
                     .child(self.comparison_panel(theme, cx))
                     .when_some(self.session.impact.as_ref(), |row, impact| {
-                        row.child(build_plan(impact, theme))
+                        row.child(build_plan(
+                            impact,
+                            self.session.activity,
+                            window.viewport_size().height,
+                            theme,
+                        ))
                     }),
             )
             .when(self.menu.open, |root| {
@@ -530,190 +535,4 @@ pub(super) fn icon(path: &'static str, color: gpui::Rgba, size: f32) -> gpui::Sv
         .path(path)
         .text_color(color)
         .size(px(size))
-}
-
-fn build_plan(impact: &Impact, theme: Theme) -> Stateful<Div> {
-    let (status, version) = match (impact.publication.as_ref(), impact.before) {
-        (Some(result), _) => (
-            if result.manifest_written {
-                "Published"
-            } else {
-                "Manifest kept"
-            },
-            format!("Manifest v{}", impact.after),
-        ),
-        (None, None) => ("First publication", format!("Manifest v{}", impact.after)),
-        (None, Some(before)) if before != impact.after => (
-            "Next publication",
-            format!("Manifest v{before} → v{}", impact.after),
-        ),
-        (None, Some(_)) if impact.has_work => (
-            "Archive repair",
-            format!("Manifest v{} stays", impact.after),
-        ),
-        (None, Some(_)) => ("Up to date", format!("Manifest v{}", impact.after)),
-    };
-    let summary = &impact.summary;
-    let (label, rezipped, removed) = match &impact.publication {
-        Some(result) => ("Re-zipped", format::count(result.rezipped), result.removed),
-        None => (
-            "To re-zip",
-            sized(summary.rezip_files, summary.rezip_bytes),
-            impact.to_remove,
-        ),
-    };
-    div()
-        .id("build-plan")
-        .role(Role::Region)
-        .aria_label("Build plan")
-        .flex_none()
-        .w(px(316.))
-        .flex()
-        .flex_col()
-        .border_l_1()
-        .border_color(theme.border)
-        .bg(theme.raised)
-        .child(
-            div()
-                .h(px(58.))
-                .flex_none()
-                .px(px(20.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .border_b_1()
-                .border_color(theme.border)
-                .text_size(px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(icon("icons/package.svg", theme.muted, 19.))
-                .child("Build plan"),
-        )
-        .child(
-            div()
-                .id("plan-details")
-                .min_h_0()
-                .overflow_y_scroll()
-                .p(px(20.))
-                .text_size(px(13.))
-                .child(
-                    div()
-                        .id("manifest-outcome")
-                        .role(Role::Status)
-                        .aria_label(format!("{status}: {version}"))
-                        .text_color(if impact.has_work {
-                            theme.accent
-                        } else {
-                            theme.new
-                        })
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(status)
-                        .child(
-                            div()
-                                .mt(px(4.))
-                                .text_color(theme.text)
-                                .text_size(px(21.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(version),
-                        ),
-                )
-                .child(
-                    div()
-                        .mt(px(20.))
-                        .mb(px(16.))
-                        .child(stat(
-                            "Source",
-                            sized(summary.manifest_files, summary.manifest_bytes),
-                            theme.muted,
-                            theme,
-                        ))
-                        .when(summary.manifest_files > 0, |section| {
-                            section.child(
-                                div()
-                                    .mt(px(10.))
-                                    .h(px(6.))
-                                    .rounded_full()
-                                    .overflow_hidden()
-                                    .bg(theme.new)
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(
-                                                summary.rezip_files as f32
-                                                    / summary.manifest_files as f32,
-                                            ))
-                                            .bg(theme.accent),
-                                    ),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .child(stat(label, rezipped, theme.accent, theme))
-                        .child(stat(
-                            if impact.publication.is_some() {
-                                "Available archives"
-                            } else {
-                                "To reuse"
-                            },
-                            format::count(summary.reused_archives),
-                            theme.new,
-                            theme,
-                        ))
-                        .child(stat(
-                            if impact.publication.is_some() {
-                                "Removed"
-                            } else {
-                                "To remove"
-                            },
-                            format::count(removed),
-                            if removed > 0 {
-                                theme.danger
-                            } else {
-                                theme.muted
-                            },
-                            theme,
-                        )),
-                )
-                .child(
-                    div()
-                        .mt(px(20.))
-                        .pt(px(14.))
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .text_size(px(12.))
-                        .text_color(theme.muted)
-                        .child("Sizes shown before compression."),
-                ),
-        )
-}
-
-fn sized(files: u64, bytes: u64) -> String {
-    format!(
-        "{} {} · {}",
-        format::count(files),
-        format::noun(files, "file", "files"),
-        format::bytes(bytes)
-    )
-}
-
-fn stat(label: &'static str, value: String, ink: gpui::Rgba, theme: Theme) -> Stateful<Div> {
-    div()
-        .id(label)
-        .role(Role::ListItem)
-        .aria_label(format!("{label}: {value}"))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.))
-        .child(div().flex_none().text_color(ink).child(label))
-        .child(
-            div()
-                .min_w_0()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text)
-                .child(value),
-        )
 }
