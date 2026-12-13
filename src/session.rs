@@ -288,17 +288,6 @@ fn open_folder(folder: &Path) -> io::Result<()> {
     Command::new(program).arg(folder).spawn().map(drop)
 }
 
-pub fn show_error(ui: &AppWindow, title: &str, message: &str) {
-    let dialog = rfd::AsyncMessageDialog::new()
-        .set_level(rfd::MessageLevel::Error)
-        .set_title(title)
-        .set_description(message)
-        .set_buttons(rfd::MessageButtons::Ok);
-    if let Some(dialog) = ui.window().with_winit_window(|window| dialog.set_parent(window)) {
-        // Keep Slint's event loop running even if the first Scan fails before the first frame.
-        slint::spawn_local(async move {
-            dialog.show().await;
-        })
-        .expect("callbacks run inside the Slint event loop");
-    }
+fn show_error(ui: &AppWindow, title: &str, message: &str) {
+    ui.invoke_show_error(title.into(), message.into());
 }

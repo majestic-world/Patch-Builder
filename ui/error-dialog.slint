@@ -1,0 +1,98 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+export component ErrorDialog inherits PopupWindow {
+    in property <string> heading;
+    in property <string> message;
+    in property <length> corner-radius;
+
+    close-policy: PopupClosePolicy.no-auto-close;
+    init => { confirm-focus.focus(); }
+
+    Rectangle {
+        background: Theme.modal-scrim;
+        border-radius: root.corner-radius;
+    }
+
+    Rectangle {
+        width: 520px;
+        height: content.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.window-border;
+        background: Theme.surface;
+
+        content := VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            Text {
+                text: root.heading;
+                color: Theme.ink;
+                font-size: 18px;
+                font-weight: 600;
+            }
+
+            ScrollView {
+                height: min(message-text.preferred-height, 240px);
+                content-height: message-text.height;
+                content-width: self.visible-width;
+                horizontal-scrollbar-policy: always-off;
+
+                message-text := Text {
+                    x: 0px;
+                    width: parent.width - 16px;
+                    height: self.preferred-height;
+                    text: root.message;
+                    color: Theme.ink-soft;
+                    font-size: 14px;
+                    wrap: char-wrap;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                Rectangle {
+                    width: 96px;
+                    height: 36px;
+                    border-radius: 7px;
+                    border-width: confirm-focus.has-focus ? 2px : 0px;
+                    border-color: Theme.field-border-hover;
+                    background: touch.pressed ? Theme.accent-pressed
+                        : touch.has-hover ? Theme.accent-hover : Theme.accent;
+                    accessible-role: button;
+                    accessible-label: "OK";
+                    accessible-description: root.heading + ". " + root.message;
+                    accessible-action-default => { root.close(); }
+                    forward-focus: confirm-focus;
+
+                    confirm-focus := FocusScope {
+                        key-pressed(event) => {
+                            if (event.text == Key.Return || event.text == Key.Space || event.text == Key.Escape) {
+                                root.close();
+                            }
+                            return accept;
+                        }
+                    }
+
+                    touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.close(); }
+                    }
+
+                    Text {
+                        text: "OK";
+                        color: Theme.accent-foreground;
+                        font-size: 13px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+    }
+}

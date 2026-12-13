@@ -31,7 +31,7 @@ The Rust binary scans a Source tree into an in-memory Plan, renders that compari
 - Scan recursively reads Source metadata and file bytes, reads the current Manifest, and may read/decompress existing Archives when a BLAKE3 check is required; it does not write the Update tree. [`src/scan.rs:run`, `src/scan.rs:walk`, `src/scan.rs:archive_matches_blake3`]
 - Build creates Update-tree directories, writes and renames temporary Archives, removes Archives and now-empty directories for deleted Source files, and writes the Manifest last. [`src/build.rs:run`, `src/build.rs:write_archive`, `src/build.rs:remove_archive`]
 - Settings are read from and written to the platform configuration directory, under `Patch Builder/settings.json`. [`src/settings.rs:file`, `src/settings.rs:load`, `src/settings.rs:save`]
-- Session work runs on background threads, posts results and progress to the Slint event loop, opens native folder/error dialogs, and opens the Update tree in the platform file manager after a successful Build. [`src/session.rs:in_background`, `src/session.rs:progress_reporter`, `src/session.rs:pick_folder`, `src/session.rs:show_error`, `src/session.rs:open_folder`]
+- Session work runs on background threads, posts results and progress to the Slint event loop, opens native folder pickers, shows errors in an in-app dialog, and opens the Update tree in the platform file manager after a successful Build. [`src/session.rs:in_background`, `src/session.rs:progress_reporter`, `src/session.rs:pick_folder`, `src/session.rs:show_error`, `src/session.rs:open_folder`]
 - `main` creates and runs the Slint window; Windows builds also query the work area and set the initial window position. [`src/main.rs:main`, `src/main.rs:center_on_work_area`]
 
 ## Verification

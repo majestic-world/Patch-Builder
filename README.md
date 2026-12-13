@@ -58,14 +58,14 @@ A Launcher compares these entries with the player's installation and downloads `
 - Scan recursively reads and hashes the Source, reads the current Manifest, and may decompress an existing Archive to verify BLAKE3; it does not write the Update tree. [`src/scan.rs:run`, `src/scan.rs:archive_matches_blake3`]
 - Build writes one deflated Archive per New or Changed file, removes obsolete Archives and empty directories, and replaces the Manifest last. [`src/build.rs:run`, `src/build.rs:write_archive`, `src/build.rs:remove_archive`]
 - The application stores the chosen folders, hash algorithms, and Light or Dark appearance under the platform configuration directory; on Windows this is `%APPDATA%\Patch Builder\settings.json`. [`src/settings.rs:file`, `src/settings.rs:save`]
-- The desktop session opens native folder and error dialogs and opens the Update tree in the platform file manager after a successful Build. [`src/session.rs:pick_folder`, `src/session.rs:show_error`, `src/session.rs:open_folder`]
+- The desktop session opens native folder pickers, shows errors in an in-app dialog, and opens the Update tree in the platform file manager after a successful Build. [`src/session.rs:pick_folder`, `src/session.rs:show_error`, `src/session.rs:open_folder`]
 
 ## Technology
 
 - Rust 2024
 - [Slint](https://slint.dev) for the UI (winit + femtovg), with embedded Inter and JetBrains Mono fonts
 - BLAKE3 and CRC32 for hashing, Rayon for parallel work, and `zip` with zlib-rs for Deflate
-- serde and serde_json for the Manifest and saved settings; rfd for native dialogs
+- serde and serde_json for the Manifest and saved settings; rfd for native folder pickers
 
 ## Usage
 
