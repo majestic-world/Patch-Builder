@@ -386,6 +386,7 @@ impl Workbench {
         self.button(action, label.clone(), theme, cx)
             .w(px(if running { 148. } else { 104. }))
             .h(px(34.))
+            .rounded(px(4.))
             .font_weight(FontWeight::SEMIBOLD)
             .flex_none()
             .relative()
