@@ -397,6 +397,7 @@ impl Workbench {
                     .border_color(theme.border)
                     .bg(theme.raised)
                     .text_color(theme.muted)
+                    .font_weight(FontWeight::MEDIUM)
                     .child(
                         div().min_w_0().flex_1().child(
                             self.button(Action::Sort, sort, theme, cx)
@@ -405,7 +406,7 @@ impl Workbench {
                                 .justify_start()
                                 .bg(theme.raised)
                                 .border_color(theme.raised)
-                                .text_size(px(12.))
+                                .text_size(px(13.))
                                 .child("Source file")
                                 .child(icon(glyph, theme.muted, 13.)),
                         ),
@@ -516,7 +517,9 @@ impl Workbench {
             })
             .when(enabled, |item| {
                 item.cursor_pointer()
-                    .hover(move |style| style.bg(theme.hover))
+                    .when(!selected, |item| {
+                        item.hover(move |style| style.bg(theme.hover))
+                    })
                     .on_click(
                         cx.listener(move |view, _, window, cx| {
                             view.activate_row(index, window, cx)
@@ -604,10 +607,10 @@ impl Workbench {
                     ),
             ),
             VisibleKind::File { status, size, hash } => {
-                let (status, ink) = match status {
-                    FileStatus::New => ("New", theme.new),
-                    FileStatus::Changed => ("Changed", theme.changed),
-                    FileStatus::Unchanged => ("Unchanged", theme.muted),
+                let (status, ink, dot) = match status {
+                    FileStatus::New => ("New", theme.new, theme.new),
+                    FileStatus::Changed => ("Changed", theme.changed, theme.changed),
+                    FileStatus::Unchanged => ("Unchanged", theme.muted, theme.disabled),
                 };
                 element
                     .aria_description(format!("{status}; {size}; hash {hash}"))
@@ -622,18 +625,13 @@ impl Workbench {
                             .items_center()
                             .gap(px(6.))
                             .text_color(ink)
-                            .child(div().size(px(6.)).rounded_full().bg(ink))
+                            .child(div().size(px(6.)).rounded_full().bg(dot))
                             .child(status),
                     )
-                    .child(
-                        column(SIZE_WIDTH)
-                            .text_color(theme.muted)
-                            .child(size.clone()),
-                    )
+                    .child(column(SIZE_WIDTH).child(size.clone()))
                     .child(
                         column(HASH_WIDTH)
                             .font_family(MONO_FONT)
-                            .text_size(px(12.))
                             .text_color(theme.muted)
                             .child(hash.clone()),
                     )
