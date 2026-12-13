@@ -33,6 +33,7 @@ enum NodeKind {
 
 struct Node {
     name: String,
+    parent: Option<NodeId>,
     kind: NodeKind,
 }
 
@@ -60,12 +61,11 @@ pub struct Row<'a> {
     pub is_last: bool,
     /// One entry per ancestor level `1..depth`: whether that level's guide line runs through this row.
     pub guides: Vec<bool>,
-    pub selected: bool,
 }
 
 impl Tree {
     /// Builds the tree in Source order; only folders holding a New or Changed file start expanded.
-    pub fn from_files(files: Vec<ComparedFile>) -> Self {
+    pub fn from_files(files: &[ComparedFile]) -> Self {
         let mut tree = Self { nodes: Vec::new(), roots: Vec::new(), sort: SortOrder::Source, selected: None };
         let mut folders: HashMap<Option<NodeId>, HashMap<String, NodeId>> = HashMap::new();
 
@@ -74,7 +74,7 @@ impl Tree {
             let mut components = file.path.split('/').filter(|part| !part.is_empty()).peekable();
             while let Some(name) = components.next() {
                 if components.peek().is_none() {
-                    let kind = NodeKind::File { status: file.status, size: file.size, hash: file.hash };
+                    let kind = NodeKind::File { status: file.status, size: file.size, hash: file.hash.clone() };
                     tree.push_node(parent, name.to_owned(), kind);
                     break;
                 }
@@ -112,7 +112,7 @@ impl Tree {
 
     fn push_node(&mut self, parent: Option<NodeId>, name: String, kind: NodeKind) -> NodeId {
         let id = self.nodes.len();
-        self.nodes.push(Node { name, kind });
+        self.nodes.push(Node { name, parent, kind });
         match parent {
             None => self.roots.push(id),
             Some(parent) => match &mut self.nodes[parent].kind {
@@ -125,6 +125,22 @@ impl Tree {
 
     pub fn sort(&self) -> SortOrder {
         self.sort
+    }
+
+    pub fn selected(&self) -> Option<NodeId> {
+        self.selected
+    }
+
+    pub fn relative_path(&self, mut id: NodeId) -> Option<String> {
+        let mut components = Vec::new();
+        loop {
+            let node = self.nodes.get(id)?;
+            components.push(node.name.as_str());
+            let Some(parent) = node.parent else { break };
+            id = parent;
+        }
+        components.reverse();
+        Some(components.join("/"))
     }
 
     /// Clicking a row: folders expand or collapse, files become the selection.
@@ -198,7 +214,6 @@ impl Tree {
                 depth,
                 is_last,
                 guides: guides.clone(),
-                selected: self.selected == Some(id),
             });
             if let Some(children) = open_children {
                 // Root rows draw no connector, so they add no guide level for their descendants.

@@ -1,8 +1,7 @@
 //! GPUI publishing workbench. The entity owns its session and receives worker events on the UI thread.
 
-#[path = "workbench/layout.rs"]
+mod files;
 mod layout;
-#[path = "workbench/theme.rs"]
 mod theme;
 
 use std::io;
@@ -12,15 +11,17 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::thread;
 
 use async_channel::Sender;
-use gpui::{AppContext, Context, FocusHandle, Window};
+use gpui::{AppContext, Context, FocusHandle, KeyBinding, SharedString, Window, actions};
+
+use self::files::Comparison;
 
 use crate::build::{self, Report};
 use crate::desktop;
 use crate::error::BuildError;
-use crate::gpui_session::{Activity, Impact, Session};
 use crate::manifest::HashAlgorithm;
 use crate::preview;
 use crate::scan::{self, Plan};
+use crate::session::{Activity, Impact, Session};
 use crate::settings::{self, Settings};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,50 +33,126 @@ enum Action {
     Blake3,
     Crc32,
     Appearance,
+    Sort,
     Dismiss,
 }
 
-const ACTIONS: [Action; 8] = [
-    Action::Source, Action::UpdateTree, Action::Rescan, Action::Build,
-    Action::Blake3, Action::Crc32, Action::Appearance, Action::Dismiss,
+#[derive(Clone, Copy)]
+enum Folder {
+    Source,
+    UpdateTree,
+}
+
+impl Folder {
+    fn action(self) -> Action {
+        match self {
+            Self::Source => Action::Source,
+            Self::UpdateTree => Action::UpdateTree,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Source => "Source",
+            Self::UpdateTree => "Update tree",
+        }
+    }
+
+    fn picker_title(self) -> &'static str {
+        match self {
+            Self::Source => "Choose the Source folder",
+            Self::UpdateTree => "Choose the Update tree folder",
+        }
+    }
+
+    fn path(self, settings: &Settings) -> &SharedString {
+        match self {
+            Self::Source => &settings.source,
+            Self::UpdateTree => &settings.update_tree,
+        }
+    }
+
+    fn set_path(self, settings: &mut Settings, path: String) {
+        match self {
+            Self::Source => settings.source = path.into(),
+            Self::UpdateTree => settings.update_tree = path.into(),
+        }
+    }
+}
+
+actions!(patch_builder, [FocusNext, FocusPrevious]);
+
+const ACTIONS: [Action; 9] = [
+    Action::Source,
+    Action::UpdateTree,
+    Action::Rescan,
+    Action::Build,
+    Action::Blake3,
+    Action::Crc32,
+    Action::Appearance,
+    Action::Sort,
+    Action::Dismiss,
 ];
 
 struct Workbench {
     session: Session,
+    comparison: Comparison,
     focus: [FocusHandle; ACTIONS.len()],
     root_focus: FocusHandle,
     notice_origin: Option<FocusHandle>,
 }
 
 pub fn run(in_preview: bool) {
-    gpui_platform::application().with_assets(desktop::Assets).run(move |cx| {
-        desktop::initialize(cx).expect("Patch Builder fonts should load");
-        cx.open_window(desktop::window_options("Patch Builder", cx), move |window, cx| {
-            cx.new(|cx: &mut Context<Workbench>| {
-                let settings = if in_preview {
-                    Settings { source: preview::SOURCE_PATH.into(), update_tree: preview::UPDATE_TREE_PATH.into(), ..Settings::default() }
-                } else {
-                    settings::load()
-                };
-                let mut session = Session::new(settings);
-                if in_preview {
-                    session.activity = Activity::Preview;
-                    session.impact = Some(Impact::preview(&preview::files()));
-                }
-                let view = Workbench {
-                    session,
-                    focus: ACTIONS.map(|_| cx.focus_handle()),
-                    root_focus: cx.focus_handle(),
-                    notice_origin: None,
-                };
-                window.focus(&view.root_focus, cx);
-                if !in_preview {
-                    cx.on_next_frame(window, |view, window, cx| view.scan(window, cx));
-                }
-                view
-            })
-        }).expect("Patch Builder window should open");
-    });
+    gpui_platform::application()
+        .with_assets(desktop::Assets)
+        .run(move |cx| {
+            desktop::initialize(cx).expect("Patch Builder fonts should load");
+            cx.bind_keys([
+                KeyBinding::new("tab", FocusNext, None),
+                KeyBinding::new("shift-tab", FocusPrevious, None),
+            ]);
+            cx.open_window(
+                desktop::window_options("Patch Builder", cx),
+                move |window, cx| {
+                    cx.new(|cx: &mut Context<Workbench>| {
+                        let settings = if in_preview {
+                            Settings {
+                                source: preview::SOURCE_PATH.into(),
+                                update_tree: preview::UPDATE_TREE_PATH.into(),
+                                ..Settings::default()
+                            }
+                        } else {
+                            settings::load()
+                        };
+                        let mut session = Session::new(settings);
+                        let mut comparison = Comparison::new(cx.focus_handle().tab_stop(true));
+                        if in_preview {
+                            let files = preview::files();
+                            session.activity = Activity::Preview;
+                            session.impact = Some(Impact::preview(&files));
+                            comparison.show(&files, Some(preview::SELECTED_PATH));
+                        }
+                        let view = Workbench {
+                            session,
+                            comparison,
+                            focus: ACTIONS.map(|_| cx.focus_handle().tab_stop(true)),
+                            root_focus: cx.focus_handle(),
+                            notice_origin: None,
+                        };
+                        desktop::set_appearance(window, cx, view.session.settings.dark_theme);
+                        window.focus(&view.root_focus, cx);
+                        if !in_preview {
+                            cx.on_next_frame(window, |view, window, cx| {
+                                view.scan(None, window, cx);
+                                view.refresh(None, window, cx);
+                            });
+                        }
+                        view
+                    })
+                },
+            )
+            .expect("Patch Builder window should open");
+        });
 }
 
 impl Workbench {
@@ -96,6 +173,7 @@ impl Workbench {
             Action::Blake3 => idle && algorithm != HashAlgorithm::Blake3,
             Action::Crc32 => idle && algorithm != HashAlgorithm::Crc32,
             Action::Appearance => true,
+            Action::Sort => self.comparison.has_rows(),
             Action::Dismiss => false,
         }
     }
@@ -105,52 +183,71 @@ impl Workbench {
             return;
         }
         match action {
-            Action::Source | Action::UpdateTree => self.pick_folder(action, window, cx),
-            Action::Rescan => self.scan(window, cx),
+            Action::Source => self.pick_folder(Folder::Source, window, cx),
+            Action::UpdateTree => self.pick_folder(Folder::UpdateTree, window, cx),
+            Action::Rescan => self.scan(Some(action), window, cx),
             Action::Build => self.build(window, cx),
             Action::Blake3 | Action::Crc32 => {
-                self.session.settings.hash_algorithm = match (self.session.settings.hash_algorithm, action) {
-                    (HashAlgorithm::Both, Action::Blake3) => HashAlgorithm::Crc32,
-                    (HashAlgorithm::Both, Action::Crc32) => HashAlgorithm::Blake3,
-                    _ => HashAlgorithm::Both,
-                };
+                self.session.settings.hash_algorithm =
+                    match (self.session.settings.hash_algorithm, action) {
+                        (HashAlgorithm::Both, Action::Blake3) => HashAlgorithm::Crc32,
+                        (HashAlgorithm::Both, Action::Crc32) => HashAlgorithm::Blake3,
+                        _ => HashAlgorithm::Both,
+                    };
                 self.session.save_settings();
-                self.scan(window, cx);
+                self.scan(Some(action), window, cx);
             }
             Action::Appearance => {
                 self.session.settings.dark_theme = !self.session.settings.dark_theme;
+                desktop::set_appearance(window, cx, self.session.settings.dark_theme);
                 self.session.save_settings();
             }
+            Action::Sort => self.comparison.sort(),
             Action::Dismiss => {
                 self.session.dismiss_notice();
                 if self.session.notice().is_none() {
                     let origin = self.notice_origin.take();
-                    let focus = ACTIONS.iter().copied().find(|&action| {
-                        self.available(action) && origin.as_ref() == Some(self.focus_for(action))
-                    }).map_or(&self.root_focus, |action| self.focus_for(action));
+                    let focus = ACTIONS
+                        .iter()
+                        .copied()
+                        .find(|&action| {
+                            self.available(action)
+                                && origin.as_ref() == Some(self.focus_for(action))
+                        })
+                        .map_or(&self.root_focus, |action| self.focus_for(action));
                     window.focus(focus, cx);
                 }
             }
         }
-        self.refresh(window, cx);
+        self.refresh(Some(action), window, cx);
     }
 
-    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dismiss = self.focus_for(Action::Dismiss).clone();
-        if self.session.notice().is_some() && !dismiss.is_focused(window) {
-            self.notice_origin = window.focused(cx);
-            window.focus(&dismiss, cx);
+    fn refresh(&mut self, origin: Option<Action>, window: &mut Window, cx: &mut Context<Self>) {
+        let dismiss = self.focus_for(Action::Dismiss);
+        if self.session.notice().is_some() {
+            if !dismiss.is_focused(window) {
+                self.notice_origin = origin
+                    .map(|action| self.focus_for(action).clone())
+                    .or_else(|| window.focused(cx));
+                window.focus(self.focus_for(Action::Dismiss), cx);
+            }
+        } else if ACTIONS
+            .iter()
+            .any(|&action| self.focus_for(action).is_focused(window) && !self.available(action))
+            || self.comparison.lost_focus_target(window)
+        {
+            window.focus(&self.root_focus, cx);
         }
         cx.notify();
     }
 
-    fn pick_folder(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        let (title, current) = if action == Action::Source {
-            ("Choose the Source folder", &self.session.settings.source)
-        } else {
-            ("Choose the Update tree folder", &self.session.settings.update_tree)
-        };
-        let picker = desktop::folder_dialog(window, title, Path::new(current));
+    fn pick_folder(&mut self, destination: Folder, window: &mut Window, cx: &mut Context<Self>) {
+        let current = destination.path(&self.session.settings);
+        let picker = desktop::folder_dialog(
+            window,
+            destination.picker_title(),
+            Path::new(current.as_str()),
+        );
         self.session.activity = Activity::PickingFolder;
         cx.spawn_in(window, async move |view, cx| {
             let folder = picker.pick_folder().await;
@@ -158,27 +255,30 @@ impl Workbench {
                 view.session.activity = Activity::Idle;
                 if let Some(folder) = folder {
                     let path = folder.path().to_string_lossy().replace('\\', "/");
-                    let current = if action == Action::Source { &mut view.session.settings.source } else { &mut view.session.settings.update_tree };
-                    if *current != path {
-                        *current = path;
+                    if destination.path(&view.session.settings).as_str() != path {
+                        destination.set_path(&mut view.session.settings, path);
                         view.session.save_settings();
-                        view.scan(window, cx);
+                        view.scan(Some(destination.action()), window, cx);
                     }
                 }
-                view.refresh(window, cx);
+                view.refresh(Some(destination.action()), window, cx);
             });
-        }).detach();
+        })
+        .detach();
     }
 
-    fn scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn scan(&mut self, origin: Option<Action>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((source, update_tree, algorithm)) = self.session.start_scan() {
-            self.launch(window, cx, move |progress| Done::Scan(scan::run(&source, &update_tree, algorithm, progress)));
+            self.comparison.clear();
+            self.launch(origin, window, cx, move |progress| {
+                Done::Scan(scan::run(&source, &update_tree, algorithm, progress))
+            });
         }
     }
 
     fn build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(plan) = self.session.start_build() {
-            self.launch(window, cx, move |progress| {
+            self.launch(Some(Action::Build), window, cx, move |progress| {
                 let result = build::run(&plan, progress);
                 Done::Build(plan, result)
             });
@@ -187,6 +287,7 @@ impl Workbench {
 
     fn launch(
         &mut self,
+        origin: Option<Action>,
         window: &mut Window,
         cx: &mut Context<Self>,
         work: impl FnOnce(&(dyn Fn(u64, u64) + Sync)) -> Done + Send + 'static,
@@ -195,50 +296,75 @@ impl Workbench {
         if let Err(error) = thread::Builder::new().spawn(move || {
             let reported = AtomicU8::new(0);
             let done = work(&|done, total| report_progress(&sender, &reported, done, total));
-            let _ = sender.try_send(Event::Done(done));
+            let _ = sender.try_send(Event::Done(Box::new(done)));
         }) {
             self.session.worker_stopped();
             self.session.report("Worker not started", error.to_string());
-            self.refresh(window, cx);
+            self.comparison.clear();
             return;
         }
-        self.refresh(window, cx);
         cx.spawn_in(window, async move |view, cx| {
             while let Ok(event) = receiver.recv().await {
                 match event {
                     Event::Progress(percent) => {
-                        if view.update(cx, |view, cx| {
-                            if percent > view.session.progress {
-                                view.session.progress = percent;
-                                cx.notify();
-                            }
-                        }).is_err() { return; }
+                        if view
+                            .update(cx, |view, cx| {
+                                if percent > view.session.progress {
+                                    view.session.progress = percent;
+                                    cx.notify();
+                                }
+                            })
+                            .is_err()
+                        {
+                            return;
+                        }
                     }
                     Event::Done(done) => {
-                        let _ = view.update_in(cx, |view, window, cx| view.finish(done, window, cx));
+                        let _ = view.update_in(cx, |view, window, cx| {
+                            view.finish(*done, origin, window, cx)
+                        });
                         return;
                     }
                 }
             }
             let _ = view.update_in(cx, |view, window, cx| {
                 view.session.worker_stopped();
-                view.refresh(window, cx);
+                view.comparison.clear();
+                view.refresh(origin, window, cx);
             });
-        }).detach();
+        })
+        .detach();
     }
 
-    fn finish(&mut self, done: Done, window: &mut Window, cx: &mut Context<Self>) {
+    fn finish(
+        &mut self,
+        done: Done,
+        origin: Option<Action>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match done {
-            Done::Scan(result) => self.session.finish_scan(result),
+            Done::Scan(result) => {
+                self.session.finish_scan(result);
+                if let Some(files) = self.session.files() {
+                    self.comparison.show(files, None);
+                }
+            }
             Done::Build(plan, result) => {
-                if let Some(folder) = self.session.finish_build(plan, result)
-                    && let Err(error) = open_folder(&folder)
-                {
-                    self.session.report("Update tree not opened", format!("{}: {error}", folder.display()));
+                if let Some(folder) = self.session.finish_build(plan, result) {
+                    if let Some(files) = self.session.files() {
+                        self.comparison.show(files, None);
+                    }
+                    if let Err(error) = open_folder(&folder) {
+                        self.session.report(
+                            "Update tree not opened",
+                            format!("{}: {error}", folder.display()),
+                        );
+                    }
                 }
             }
         }
-        self.refresh(window, cx);
+        self.refresh(origin, window, cx);
     }
 }
 
@@ -249,11 +375,13 @@ enum Done {
 
 enum Event {
     Progress(u8),
-    Done(Done),
+    Done(Box<Done>),
 }
 
 fn report_progress(sender: &Sender<Event>, reported: &AtomicU8, done: u64, total: u64) {
-    let percent = (u128::from(done.min(total)) * 100).checked_div(u128::from(total)).unwrap_or(100) as u8;
+    let percent = (u128::from(done.min(total)) * 100)
+        .checked_div(u128::from(total))
+        .unwrap_or(100) as u8;
     if reported.fetch_max(percent, Ordering::Relaxed) < percent {
         let _ = sender.try_send(Event::Progress(percent));
     }
@@ -261,6 +389,12 @@ fn report_progress(sender: &Sender<Event>, reported: &AtomicU8, done: u64, total
 
 fn open_folder(folder: &Path) -> io::Result<()> {
     let native: PathBuf = folder.components().collect();
-    let program = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
     Command::new(program).arg(native).spawn().map(drop)
 }

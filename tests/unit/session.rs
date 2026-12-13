@@ -1,6 +1,6 @@
 use tempfile::tempdir;
 
-use crate::gpui_session::{Activity, Session};
+use crate::session::{Activity, Session};
 use crate::{scan, settings::Settings};
 
 #[test]
@@ -9,8 +9,8 @@ fn a_lost_build_plan_requires_rescan() {
     let update_tree = tempdir().unwrap();
     std::fs::write(source.path().join("Fonts.utx"), b"font data").unwrap();
     let mut session = Session::new(Settings {
-        source: source.path().display().to_string(),
-        update_tree: update_tree.path().display().to_string(),
+        source: source.path().display().to_string().into(),
+        update_tree: update_tree.path().display().to_string().into(),
         ..Settings::default()
     });
     let (source, update_tree, algorithm) = session.start_scan().unwrap();

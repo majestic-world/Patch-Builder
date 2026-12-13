@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+use gpui::SharedString;
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::HashAlgorithm;
@@ -12,8 +13,8 @@ use crate::manifest::HashAlgorithm;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub source: String,
-    pub update_tree: String,
+    pub source: SharedString,
+    pub update_tree: SharedString,
     pub hash_algorithm: HashAlgorithm,
     pub dark_theme: bool,
 }
@@ -21,8 +22,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            source: String::new(),
-            update_tree: String::new(),
+            source: SharedString::default(),
+            update_tree: SharedString::default(),
             hash_algorithm: HashAlgorithm::default(),
             dark_theme: true,
         }

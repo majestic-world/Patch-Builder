@@ -10,7 +10,7 @@ fn file_with(path: &str, status: FileStatus) -> ComparedFile {
 }
 
 fn tree(paths: &[&str]) -> Tree {
-    Tree::from_files(paths.iter().map(|path| file(path)).collect())
+    Tree::from_files(&paths.iter().map(|path| file(path)).collect::<Vec<_>>())
 }
 
 fn names(tree: &Tree) -> Vec<&str> {
@@ -19,7 +19,7 @@ fn names(tree: &Tree) -> Vec<&str> {
 
 #[test]
 fn only_folders_with_new_or_changed_files_start_expanded() {
-    let tree = Tree::from_files(vec![
+    let tree = Tree::from_files(&[
         file_with("Animations/a.ukx", FileStatus::Unchanged),
         file_with("system/data/new.dat", FileStatus::New),
         file_with("system/data/same.dat", FileStatus::Unchanged),
@@ -77,8 +77,8 @@ fn collapsing_a_folder_hides_every_descendant() {
 fn activating_a_file_selects_only_that_file() {
     let mut tree = tree(&["a/one", "a/two"]);
     tree.activate(tree.find("a/two").unwrap());
-    let selected: Vec<&str> = tree.rows().into_iter().filter(|row| row.selected).map(|row| row.name).collect();
-    assert_eq!(selected, ["two"]);
+    let selected = tree.selected().and_then(|node| tree.relative_path(node));
+    assert_eq!(selected.as_deref(), Some("a/two"));
 }
 
 #[test]

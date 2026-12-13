@@ -41,7 +41,11 @@ impl Plan {
     /// Whether the Build must write a new Manifest.
     pub fn changes_manifest(&self) -> bool {
         self.previous.as_ref().is_none_or(|previous| {
-            previous.hash_algorithm != self.algorithm || previous.files != self.entries()
+            previous.hash_algorithm != self.algorithm
+                || previous.files.len() != self.files.len()
+                || previous.files.iter().zip(&self.files).any(|(entry, file)| {
+                    entry.path != file.path || entry.size != file.size || entry.hash != file.hash || entry.crc32 != file.crc32
+                })
         })
     }
 

@@ -9,14 +9,12 @@ const APP_ICON: &str = "ui/icons/app-icon.svg";
 const ICON_SIZES: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 256];
 
 fn main() {
-    slint_build::compile("ui/app.slint").expect("Slint UI should compile");
-
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed={APP_ICON}");
         let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
         let icon = out_dir.join("app.ico");
         write_ico(Path::new(APP_ICON), &icon);
-        // The window's taskbar icon comes from app.slint; this one is what Explorer shows for the .exe.
+        // GPUI loads resource 1 for its window class; Explorer also reads it from the executable.
         winresource::WindowsResource::new()
             .set_icon(icon.to_str().expect("OUT_DIR is valid Unicode"))
             .compile()

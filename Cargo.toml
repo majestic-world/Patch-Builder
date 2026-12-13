@@ -8,20 +8,17 @@ async-channel = "2"
 blake3 = { version = "1.8.7", features = ["mmap", "rayon"] }
 crc32fast = "1.5"
 dirs = "7.0.0"
-futures-channel = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 gpui = { package = "gpui-pre", version = "=0.3.15", default-features = false }
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false }
 rayon = "1.12.0"
 rfd = "0.17.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-slint = { version = "1.18.1", features = ["unstable-winit-030"] }
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [build-dependencies]
 # Renders ui/icons/app-icon.svg into the .exe icon; the SVG only uses shapes and gradients.
 resvg = { version = "0.48", default-features = false }
-slint-build = "1.18.1"
 winresource = { version = "0.1.31", default-features = false }
 
 [dev-dependencies]
@@ -37,5 +34,7 @@ opt-level = 3
 lto = false
 codegen-units = 16
 
-[target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi"] }
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm"] }
+

@@ -3,8 +3,16 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use gpui::{App, AssetSource, Bounds, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    App, AssetSource, Bounds, SharedString, TitlebarOptions, Window, WindowAppearance,
+    WindowBounds, WindowOptions, px, size,
+};
 use rfd::AsyncFileDialog;
+
+#[cfg(windows)]
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+#[cfg(windows)]
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 
 pub const UI_FONT: &str = "Inter";
 pub const MONO_FONT: &str = "JetBrains Mono";
@@ -18,19 +26,36 @@ macro_rules! icons {
 }
 
 icons!(
-    "chevron-down", "chevron-right", "chevron-up", "chevrons-up-down", "file",
-    "folder", "folder-filled", "logo-mark", "moon", "play", "refresh", "sun",
+    "chevron-down",
+    "chevron-right",
+    "chevron-up",
+    "chevrons-up-down",
+    "file",
+    "folder",
+    "folder-filled",
+    "logo-mark",
+    "moon",
+    "play",
+    "refresh",
+    "sun",
 );
 
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        Ok(ICONS.iter().find(|(name, _)| *name == path).map(|(_, data)| Cow::Borrowed(*data)))
+        Ok(ICONS
+            .iter()
+            .find(|(name, _)| *name == path)
+            .map(|(_, data)| Cow::Borrowed(*data)))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(ICONS.iter().filter(|(name, _)| name.starts_with(path)).map(|(name, _)| (*name).into()).collect())
+        Ok(ICONS
+            .iter()
+            .filter(|(name, _)| name.starts_with(path))
+            .map(|(name, _)| (*name).into())
+            .collect())
     }
 }
 
@@ -42,7 +67,8 @@ pub fn initialize(cx: &mut App) -> gpui::Result<()> {
         include_bytes!("../ui/fonts/Inter-Bold.ttf"),
         include_bytes!("../ui/fonts/JetBrainsMono-Regular.ttf"),
     ];
-    cx.text_system().add_fonts(fonts.iter().map(|data| Cow::Borrowed(*data)).collect())?;
+    cx.text_system()
+        .add_fonts(fonts.iter().map(|data| Cow::Borrowed(*data)).collect())?;
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
@@ -54,7 +80,11 @@ pub fn initialize(cx: &mut App) -> gpui::Result<()> {
 
 pub fn window_options(title: &str, cx: &App) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1280.), px(800.)),
+            cx,
+        ))),
         window_min_size: Some(size(px(1040.), px(600.))),
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from(title.to_owned())),
@@ -65,7 +95,35 @@ pub fn window_options(title: &str, cx: &App) -> WindowOptions {
     }
 }
 
+pub fn set_appearance(_window: &Window, cx: &App, dark: bool) {
+    cx.set_window_appearance(Some(if dark {
+        WindowAppearance::Dark
+    } else {
+        WindowAppearance::Light
+    }));
+    #[cfg(windows)]
+    if let Ok(handle) = HasWindowHandle::window_handle(_window)
+        && let RawWindowHandle::Win32(handle) = handle.as_raw()
+    {
+        let dark = i32::from(dark);
+        // SAFETY: GPUI owns this live HWND and DWM reads a single BOOL of the supplied size.
+        // Earlier Windows versions can decline the attribute; the native frame then uses the OS theme.
+        unsafe {
+            DwmSetWindowAttribute(
+                handle.hwnd.get() as _,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&raw const dark).cast(),
+                size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
 pub fn folder_dialog(window: &Window, title: &str, current: &Path) -> AsyncFileDialog {
     let dialog = AsyncFileDialog::new().set_title(title).set_parent(window);
-    if current.as_os_str().is_empty() { dialog } else { dialog.set_directory(current) }
+    if current.as_os_str().is_empty() {
+        dialog
+    } else {
+        dialog.set_directory(current)
+    }
 }

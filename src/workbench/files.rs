@@ -1,0 +1,538 @@
+use std::ops::Range;
+
+use gpui::{
+    AccessibleAction, Context, Div, FocusHandle, FontWeight, KeyDownEvent, Role, ScrollStrategy,
+    SharedString, Stateful, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+};
+
+use super::layout::{PathTooltip, icon};
+use super::theme::Theme;
+use super::{Action, Workbench};
+use crate::comparison::{ComparedFile, FileStatus};
+use crate::desktop::MONO_FONT;
+use crate::format;
+use crate::session::Activity;
+use crate::tree::{NodeId, Row, RowKind, SortOrder, Tree};
+
+const ROW_HEIGHT: f32 = 29.;
+const STATUS_WIDTH: f32 = 102.;
+const SIZE_WIDTH: f32 = 94.;
+const HASH_WIDTH: f32 = 160.;
+
+struct VisibleRow {
+    node: NodeId,
+    name: SharedString,
+    depth: usize,
+    guides: Vec<bool>,
+    last: bool,
+    kind: VisibleKind,
+}
+
+enum VisibleKind {
+    Folder {
+        expanded: bool,
+    },
+    File {
+        status: FileStatus,
+        size: SharedString,
+        hash: SharedString,
+    },
+}
+
+impl From<Row<'_>> for VisibleRow {
+    fn from(row: Row<'_>) -> Self {
+        let kind = match row.kind {
+            RowKind::Folder { expanded } => VisibleKind::Folder { expanded },
+            RowKind::File { status, size, hash } => VisibleKind::File {
+                status,
+                size: format::bytes(size).into(),
+                hash: format::short_hash(hash).to_owned().into(),
+            },
+        };
+        Self {
+            node: row.node,
+            name: row.name.to_owned().into(),
+            depth: row.depth,
+            guides: row.guides,
+            last: row.is_last,
+            kind,
+        }
+    }
+}
+
+pub(super) struct Comparison {
+    tree: Option<Tree>,
+    rows: Vec<VisibleRow>,
+    focus: FocusHandle,
+    cursor: Option<usize>,
+    selected_path: Option<SharedString>,
+    scroll: UniformListScrollHandle,
+}
+
+impl Comparison {
+    pub fn new(focus: FocusHandle) -> Self {
+        Self {
+            tree: None,
+            rows: Vec::new(),
+            focus,
+            cursor: None,
+            selected_path: None,
+            scroll: UniformListScrollHandle::new(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.tree = None;
+        self.rows.clear();
+        self.cursor = None;
+        self.selected_path = None;
+        self.scroll = UniformListScrollHandle::new();
+    }
+
+    pub fn show(&mut self, files: &[ComparedFile], selected_path: Option<&str>) {
+        self.clear();
+        let mut tree = Tree::from_files(files);
+        let selected = selected_path.and_then(|path| tree.find(path));
+        if let Some(node) = selected {
+            tree.select(node);
+            self.selected_path = selected_path.map(|path| path.to_owned().into());
+        }
+        self.tree = Some(tree);
+        self.rebuild(selected);
+    }
+
+    pub fn has_rows(&self) -> bool {
+        !self.rows.is_empty()
+    }
+
+    pub fn lost_focus_target(&self, window: &Window) -> bool {
+        !self.has_rows() && self.focus.is_focused(window)
+    }
+
+    pub fn sort(&mut self) {
+        if let Some(tree) = &mut self.tree {
+            let node = self.cursor.map(|index| self.rows[index].node);
+            tree.cycle_sort();
+            self.rebuild(node);
+        }
+    }
+
+    fn rebuild(&mut self, cursor: Option<NodeId>) {
+        self.rows.clear();
+        if let Some(tree) = &self.tree {
+            self.rows
+                .extend(tree.rows().into_iter().map(VisibleRow::from));
+        }
+        self.cursor = cursor.and_then(|node| self.rows.iter().position(|row| row.node == node));
+        if let Some(index) = self.cursor {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        }
+    }
+
+    fn activate(&mut self, index: usize) {
+        let Some(row) = self.rows.get(index) else {
+            return;
+        };
+        let Some(tree) = &mut self.tree else { return };
+        self.cursor = Some(index);
+        tree.activate(row.node);
+        match row.kind {
+            VisibleKind::Folder { .. } => self.rebuild(Some(row.node)),
+            VisibleKind::File { .. } => {
+                self.selected_path = tree.relative_path(row.node).map(SharedString::from)
+            }
+        }
+    }
+
+    fn navigate(&mut self, key: &str) -> bool {
+        if self.rows.is_empty() {
+            return false;
+        }
+        let index = self.cursor.unwrap_or(0);
+        let row = &self.rows[index];
+        let next = match key {
+            "up" => index.saturating_sub(1),
+            "down" => (index + 1).min(self.rows.len() - 1),
+            "home" => 0,
+            "end" => self.rows.len() - 1,
+            "right" => match row.kind {
+                VisibleKind::Folder { expanded: false } => {
+                    self.activate(index);
+                    return true;
+                }
+                VisibleKind::Folder { expanded: true } => index + 1,
+                VisibleKind::File { .. } => index,
+            },
+            "left" => {
+                if matches!(row.kind, VisibleKind::Folder { expanded: true }) {
+                    self.activate(index);
+                    return true;
+                }
+                self.rows[..index]
+                    .iter()
+                    .rposition(|parent| parent.depth < row.depth)
+                    .unwrap_or(index)
+            }
+            "enter" | "space" => {
+                self.activate(index);
+                return true;
+            }
+            _ => return false,
+        };
+        self.cursor = Some(next);
+        self.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
+        true
+    }
+}
+
+impl Workbench {
+    pub(super) fn comparison_panel(&self, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let comparison = &self.comparison;
+        let enabled = comparison.has_rows() && self.session.notice().is_none();
+        let (sort, glyph) = match comparison
+            .tree
+            .as_ref()
+            .map_or(SortOrder::Source, Tree::sort)
+        {
+            SortOrder::Source => (
+                "Sort by name ascending (current order: Source)",
+                "icons/chevrons-up-down.svg",
+            ),
+            SortOrder::Ascending => (
+                "Sort by name descending (current order: ascending)",
+                "icons/chevron-up.svg",
+            ),
+            SortOrder::Descending => (
+                "Restore Source order (current order: descending)",
+                "icons/chevron-down.svg",
+            ),
+        };
+        let panel = div()
+            .id("comparison")
+            .role(Role::Region)
+            .aria_label("Comparison")
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.panel)
+            .child(
+                div()
+                    .h(px(42.))
+                    .px(px(13.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Comparison"))
+                    .child(self.hash_controls(theme, cx)),
+            )
+            .child(
+                div()
+                    .h(px(31.))
+                    .px(px(10.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .border_b_1()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .bg(theme.raised)
+                    .text_color(theme.muted)
+                    .child(
+                        div().min_w_0().flex_1().child(
+                            self.button(Action::Sort, sort, theme, cx)
+                                .h(px(25.))
+                                .px(px(3.))
+                                .justify_start()
+                                .bg(theme.raised)
+                                .border_color(theme.raised)
+                                .text_size(px(12.))
+                                .child("Source file")
+                                .child(icon(glyph, theme.muted, 13.)),
+                        ),
+                    )
+                    .child(column(STATUS_WIDTH).child("Status"))
+                    .child(column(SIZE_WIDTH).child("Size"))
+                    .child(column(HASH_WIDTH).child("Hash (source)")),
+            );
+        if !comparison.has_rows() {
+            let (title, hint) = match (
+                self.session.activity,
+                comparison.tree.is_some(),
+                self.session.can_scan(),
+            ) {
+                (Activity::Scanning, _, _) => (
+                    "Scanning the Source…",
+                    "Reading file hashes and comparing the current Manifest.",
+                ),
+                (_, true, _) => (
+                    "The Source has no files",
+                    "The Build plan includes any Manifest changes and Archive removals.",
+                ),
+                (_, _, true) => (
+                    "No comparison available",
+                    "Run Rescan to prepare a new Plan.",
+                ),
+                _ => (
+                    "Choose folders to start",
+                    "Select the Source and Update tree to run the first Scan.",
+                ),
+            };
+            return panel.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.))
+                    .child(icon("icons/file.svg", theme.muted, 22.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_color(theme.muted).child(hint)),
+            );
+        }
+        panel
+            .child(
+                div()
+                    .id("source-tree")
+                    .role(Role::Tree)
+                    .aria_label("Source files")
+                    .min_h_0()
+                    .min_w_0()
+                    .flex_1()
+                    .when(enabled, |tree| {
+                        tree.track_focus(&comparison.focus)
+                            .focus_visible(move |style| style.border_color(theme.accent).border_1())
+                            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+                                if view.comparison.navigate(event.keystroke.key.as_str()) {
+                                    cx.notify();
+                                    cx.stop_propagation();
+                                }
+                            }))
+                    })
+                    .child(
+                        uniform_list(
+                            "comparison-rows",
+                            comparison.rows.len(),
+                            cx.processor(move |view, range: Range<usize>, window, cx| {
+                                range
+                                    .map(|index| view.file_row(index, theme, enabled, window, cx))
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&comparison.scroll)
+                        .size_full(),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(29.))
+                    .flex_none()
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .text_size(px(11.))
+                    .text_color(theme.muted)
+                    .child(div().flex_none().child(format!(
+                        "{} {}",
+                        format::count(comparison.rows.len() as u64),
+                        format::noun(comparison.rows.len() as u64, "row", "rows")
+                    )))
+                    .when_some(comparison.selected_path.clone(), |footer, path| {
+                        footer.child(
+                            div()
+                                .min_w_0()
+                                .text_ellipsis_middle()
+                                .font_family(MONO_FONT)
+                                .child(path),
+                        )
+                    }),
+            )
+    }
+
+    fn file_row(
+        &self,
+        index: usize,
+        theme: Theme,
+        enabled: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let comparison = &self.comparison;
+        let row = &comparison.rows[index];
+        let focused =
+            comparison.focus.is_focused(window) && comparison.cursor.unwrap_or(0) == index;
+        let selected = comparison.tree.as_ref().and_then(Tree::selected) == Some(row.node);
+        let entity = cx.weak_entity();
+        let node = row.node;
+        let element = div()
+            .id(("source-row", node))
+            .role(Role::TreeItem)
+            .aria_label(row.name.clone())
+            .aria_level(row.depth + 1)
+            .aria_selected(selected)
+            .when(focused, |row| row.aria_active_descendant())
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .border_l_2()
+            .border_color(if focused { theme.accent } else { theme.panel })
+            .pl(px(8.))
+            .pr(px(10.))
+            .when(selected || focused, |element| {
+                element.bg(if selected {
+                    theme.selected
+                } else {
+                    theme.raised
+                })
+            })
+            .when(enabled, |item| {
+                item.cursor_pointer()
+                    .hover(move |style| style.bg(theme.hover))
+                    .on_click(
+                        cx.listener(move |view, _, window, cx| {
+                            view.activate_row(index, window, cx)
+                        }),
+                    )
+                    .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                        let _ = entity.update(cx, |view, cx| view.activate_row(index, window, cx));
+                    })
+            })
+            .tooltip({
+                let view = cx.weak_entity();
+                let fallback = row.name.clone();
+                move |_, cx| {
+                    let path = view
+                        .upgrade()
+                        .and_then(|view| view.read(cx).comparison.tree.as_ref())
+                        .and_then(|tree| tree.relative_path(node))
+                        .map(SharedString::from)
+                        .unwrap_or_else(|| fallback.clone());
+                    cx.new(|_| PathTooltip(path, theme)).into()
+                }
+            });
+        let mut name = div().min_w_0().flex_1().h_full().flex().items_center();
+        let depth = row.depth.min(8);
+        for guides in row.guides.iter().take(depth.saturating_sub(1)) {
+            name = name.child(
+                div()
+                    .w(px(12.))
+                    .h_full()
+                    .flex_none()
+                    .when(*guides, |guide| {
+                        guide.border_l_1().border_color(theme.border)
+                    }),
+            );
+        }
+        if depth > 0 {
+            name = name.child(
+                div()
+                    .w(px(12.))
+                    .h_full()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(8.))
+                            .border_color(theme.border)
+                            .border_l_1()
+                            .border_b_1()
+                            .h(px(ROW_HEIGHT / 2.))
+                            .self_start(),
+                    )
+                    .when(!row.last, |guide| {
+                        guide.border_l_1().border_color(theme.border)
+                    }),
+            );
+        }
+        match &row.kind {
+            VisibleKind::Folder { expanded } => element.aria_expanded(*expanded).child(
+                name.gap(px(6.))
+                    .child(icon(
+                        if *expanded {
+                            "icons/chevron-down.svg"
+                        } else {
+                            "icons/chevron-right.svg"
+                        },
+                        theme.muted,
+                        12.,
+                    ))
+                    .child(icon(
+                        if *expanded {
+                            "icons/folder-filled.svg"
+                        } else {
+                            "icons/folder.svg"
+                        },
+                        theme.accent,
+                        15.,
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(row.name.clone()),
+                    ),
+            ),
+            VisibleKind::File { status, size, hash } => {
+                let (status, ink) = match status {
+                    FileStatus::New => ("New", theme.new),
+                    FileStatus::Changed => ("Changed", theme.changed),
+                    FileStatus::Unchanged => ("Unchanged", theme.muted),
+                };
+                element
+                    .aria_description(format!("{status}; {size}; hash {hash}"))
+                    .child(
+                        name.gap(px(7.))
+                            .child(icon("icons/file.svg", theme.muted, 14.))
+                            .child(div().min_w_0().text_ellipsis().child(row.name.clone())),
+                    )
+                    .child(
+                        column(STATUS_WIDTH)
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_color(ink)
+                            .child(div().size(px(5.)).rounded_full().bg(ink))
+                            .child(status),
+                    )
+                    .child(
+                        column(SIZE_WIDTH)
+                            .text_color(theme.muted)
+                            .child(size.clone()),
+                    )
+                    .child(
+                        column(HASH_WIDTH)
+                            .font_family(MONO_FONT)
+                            .text_size(px(11.))
+                            .text_color(theme.muted)
+                            .child(hash.clone()),
+                    )
+            }
+        }
+    }
+
+    fn activate_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.notice().is_none() {
+            self.comparison.activate(index);
+            window.focus(&self.comparison.focus, cx);
+            cx.notify();
+        }
+    }
+}
+
+fn column(width: f32) -> Div {
+    div().w(px(width)).flex_none().text_size(px(12.))
+}

@@ -37,16 +37,16 @@ A Launcher compares these entries with the player's installation and downloads `
 
 - The root Cargo package is the Rust 2024 binary `patch-builder`; its release profile uses optimization level 3, disables cross-crate LTO, and keeps 16 code-generation units. [`Cargo.toml:package`, `Cargo.toml:profile.release`]
 - `make build` is the default Make target. It runs `tools/build.ps1` with PowerShell 7 and publishes the optimized binary as `dist/Builder.exe`. [`Makefile:build`]
-- The Cargo build script always compiles `ui/app.slint`. On Windows targets it renders `ui/icons/app-icon.svg` at eight fixed sizes, writes `$OUT_DIR/app.ico`, and embeds that resource in the executable. [`build.rs:main`, `build.rs:ICON_SIZES`, `build.rs:write_ico`]
+- On Windows the Cargo build script renders the Patch Builder icon at eight sizes and embeds it in the executable. [`build.rs:main`, `build.rs:ICON_SIZES`, `build.rs:write_ico`]
 - Release builds omit `target-cpu=native`; the binary must remain usable on publishers' machines other than the build host. [`Cargo.toml:profile.release`]
 
 ## Subdirectories & System Boundaries
 
-- [Application core](./src/README.md) — Scan, Plan, Build, Manifest persistence, comparison tree, settings, and Slint session orchestration.
+- [Application core](./src/README.md) — Scan, Plan, Build, Manifest persistence, comparison tree, settings, and the GPUI workbench.
 
 ## Global Invariants
 
-- BLAKE3 is the default. A publisher may select BLAKE3, CRC32, or both, but at least one remains selected. `hash_algorithm` is respectively `blake3`, `crc32`, or `blake3+crc32`. [`src/manifest.rs:HashAlgorithm`, `src/session.rs:Session::start`]
+- BLAKE3 is the default. A publisher may select BLAKE3, CRC32, or both, but at least one remains selected. `hash_algorithm` is respectively `blake3`, `crc32`, or `blake3+crc32`. [`src/manifest.rs:HashAlgorithm`, `src/workbench.rs`]
 - With one algorithm, `hash` contains that algorithm's value. With both, `hash` contains BLAKE3 and `crc32` contains CRC-32/ISO-HDLC as eight lowercase hexadecimal digits. All hashes and `size` describe the uncompressed Source file. [`src/scan.rs:Hashes::selected`, `src/scan.rs:Hashers::finish`, `src/manifest.rs:Entry`]
 - Manifest `version` starts at 1 and grows only when the file list or selected algorithms change. Unchanged Archives remain reusable. [`src/scan.rs:Plan::next_version`, `src/comparison.rs:FileStatus::Unchanged`]
 - A Build applies the last Scan's Plan. It refuses to publish when the Update-tree Manifest changed after Scan or a file being archived no longer matches its scanned size and hashes. [`src/build.rs:run`, `src/build.rs:write_archive`]
@@ -57,22 +57,24 @@ A Launcher compares these entries with the player's installation and downloads `
 
 - Scan recursively reads and hashes the Source, reads the current Manifest, and may decompress an existing Archive to verify BLAKE3; it does not write the Update tree. [`src/scan.rs:run`, `src/scan.rs:archive_matches_blake3`]
 - Build writes one deflated Archive per New or Changed file, removes obsolete Archives and empty directories, and replaces the Manifest last. [`src/build.rs:run`, `src/build.rs:write_archive`, `src/build.rs:remove_archive`]
-- The application defaults to Dark and remembers the chosen appearance, folders, and hash algorithms. On Windows these settings are stored in `%APPDATA%\Patch Builder\settings.json`. [`src/settings.rs:load`, `src/settings.rs:file`, `src/settings.rs:save`]
-- The desktop session opens native folder pickers, shows errors in an in-app dialog, and opens the Update tree in the platform file manager after a successful Build. [`src/session.rs:pick_folder`, `src/session.rs:show_error`, `src/session.rs:open_folder`]
+- The application defaults to Dark and remembers the chosen appearance, folders, and hash algorithms. On Windows these settings are stored in `%APPDATA%\Patch Builder\settings.json`. For isolated runs, set `PATCH_BUILDER_CONFIG_DIR` to a separate configuration root. [`src/settings.rs:load`, `src/settings.rs:file`, `src/settings.rs:save`]
+- The workbench shows the Source comparison next to the Build plan, including the Manifest version and Archives to re-zip, reuse, or remove. It uses native folder pickers and opens the Update tree in the system file manager after a successful Build.
 
 ## Technology
 
 - Rust 2024
-- [Slint](https://slint.dev) for the UI (winit + femtovg), with embedded Inter and JetBrains Mono fonts
+- [GPUI](https://gpui.rs) for the UI, with embedded Inter and JetBrains Mono fonts
 - BLAKE3 and CRC32 for hashing, Rayon for parallel work, and `zip` with zlib-rs for Deflate
 - serde and serde_json for the Manifest and saved settings; rfd for native folder pickers
 
 ## Usage
 
+Windows build prerequisites: Rustup, MSVC x64, and the Windows SDK. Rustup selects the pinned toolchain automatically.
+
 ```sh
 make build              # optimized binary: dist/Builder.exe (needs PowerShell 7)
 cargo run               # debug build
-cargo run -- --preview  # UI with sample data, no folders needed
+cargo run -- --preview  # read-only sample, no access to real folders or preferences
 ```
 
 ## Documentation
