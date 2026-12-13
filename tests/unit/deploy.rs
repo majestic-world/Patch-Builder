@@ -21,6 +21,7 @@ fn rejects_missing_and_escaping_archives_before_connecting() {
         "a\\b",
         "/outside",
         "a/./b",
+        "a\nother",
     ] {
         let entry = manifest::Entry {
             path: name.into(),
@@ -38,7 +39,9 @@ fn rejects_missing_and_escaping_archives_before_connecting() {
     }
 }
 
-const CONTAINER: &str = "patch-builder-deploy";
+fn container() -> String {
+    std::env::var("PATCH_BUILDER_TEST_CONTAINER").unwrap_or_else(|_| "patch-builder-deploy".into())
+}
 
 fn docker(args: &[&str]) -> Vec<u8> {
     let result = Command::new("docker").args(args).output().unwrap();
@@ -51,7 +54,7 @@ fn docker(args: &[&str]) -> Vec<u8> {
 }
 
 fn server(script: &str, root: &str) -> Vec<u8> {
-    docker(&["exec", CONTAINER, "sh", "-ec", script, "sh", root])
+    docker(&["exec", &container(), "sh", "-ec", script, "sh", root])
 }
 
 #[test]
@@ -68,9 +71,15 @@ fn linux_incremental_deploy() {
         "/tmp/{} 'test' $x",
         dir.path().file_name().unwrap().to_string_lossy()
     );
+    let binding = String::from_utf8(docker(&["port", &container(), "22/tcp"])).unwrap();
     let mut profile = Profile {
         host: "127.0.0.1".into(),
-        port: 2222,
+        port: binding
+            .trim()
+            .strip_prefix("127.0.0.1:")
+            .unwrap()
+            .parse()
+            .unwrap(),
         user: "deploy".into(),
         destination: folder.clone(),
         password: "patch-test".into(),
@@ -103,6 +112,7 @@ fn linux_incremental_deploy() {
     let stamps =
         || remote(r#"cd "$1"; stat -c '%i %y' manifest.json System/a.dat.zip untouched.zip"#);
     let original = stamps();
+    remote(r#"test "$(stat -c %a "$1/manifest.json")" = 644"#);
     let repeat = deploy(&profile).unwrap();
     assert_eq!((repeat.sent, repeat.bytes, repeat.reused), (0, 0, 3));
     assert_eq!(stamps(), original);
@@ -151,10 +161,46 @@ fn linux_incremental_deploy() {
     );
     remote(r#"cd "$1"; unlink System; mv backup System"#);
 
+    // Failure after the SFTP upload must not install the new ZIP or Manifest.
+    let before = remote(r#"cat "$1/manifest.json""#);
+    let old_zip = remote(r#"cat "$1/System/a.dat.zip""#);
+    fs::write(source.join("System/a.dat"), b"changed again").unwrap();
+    build_tree(&source, &tree);
+    let race = std::sync::Once::new();
+    let failed = run(&tree, &profile, &|_, _| {
+        race.call_once(|| {
+            remote(r#"cd "$1"; cp System/a.dat.zip other; mv other System/a.dat.zip"#);
+        });
+    });
+    assert!(
+        failed
+            .unwrap_err()
+            .to_string()
+            .contains("changed during deploy")
+    );
+    assert_eq!(remote(r#"cat "$1/manifest.json""#), before);
+    assert_eq!(remote(r#"cat "$1/System/a.dat.zip""#), old_zip);
+    assert!(remote(r#"find "$1" -name '*.part'"#).is_empty());
+    assert_eq!(deploy(&profile).unwrap().sent, 2);
+
+    // Cross the checksum batch boundary and mix missing and corrupt files.
+    let nested = source.join("Data/Zone one");
+    fs::create_dir_all(&nested).unwrap();
+    for i in 0..130 {
+        fs::write(nested.join(format!("-map ${i}")), i.to_string()).unwrap();
+    }
+    build_tree(&source, &tree);
+    assert_eq!(deploy(&profile).unwrap().sent, 131);
+    remote(
+        r#"cd "$1/Data/Zone one"; rm './-map $0.zip'; printf XX | dd of='./-map $99.zip' conv=notrunc 2>/dev/null"#,
+    );
+    let repaired = deploy(&profile).unwrap();
+    assert_eq!((repaired.sent, repaired.reused), (2, 131));
+
     let key = dir.path().join("test_key");
     docker(&[
         "cp",
-        "patch-builder-deploy:/root/test_key",
+        &format!("{}:/root/test_key", container()),
         key.to_str().unwrap(),
     ]);
     profile.key_path = key.to_string_lossy().into_owned();

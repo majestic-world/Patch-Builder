@@ -1,11 +1,12 @@
 # Local integration fixture only. Never expose these accounts to a network.
 FROM alpine:3.22
-RUN apk add --no-cache openssh-server openssh-keygen python3 \
+RUN apk add --no-cache openssh-server openssh-keygen \
     && adduser -D deploy && adduser -D both \
     && printf 'deploy:patch-test\nboth:patch-test\n' | chpasswd \
     && printf '%s\n' 'PermitRootLogin no' 'PasswordAuthentication yes' \
         'KbdInteractiveAuthentication no' 'HostKey /etc/ssh/ssh_host_ed25519_key' \
-        'DisableForwarding yes' 'Match User both' '    AuthenticationMethods publickey,password' \
+        'Subsystem sftp internal-sftp' 'DisableForwarding yes' \
+        'Match User both' '    AuthenticationMethods publickey,password' \
         > /etc/ssh/sshd_config
 EXPOSE 22
 CMD set -eu; \

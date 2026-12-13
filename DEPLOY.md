@@ -1,6 +1,6 @@
 # Testar o deploy Linux com Docker
 
-O contêiner recebe os arquivos por SSH. O Patch Builder roda no Windows, fora do contêiner. As senhas são públicas e exclusivas para teste: mantenha a porta em `127.0.0.1` e não monte pastas de produção.
+O contêiner recebe os arquivos por SFTP e calcula os hashes por SSH. O Patch Builder roda no Windows, fora do contêiner. As senhas são públicas e exclusivas para teste: mantenha a porta em `127.0.0.1` e não monte pastas de produção.
 
 ## Iniciar
 
@@ -19,6 +19,14 @@ Para testar sem alterar as preferências usuais, na mesma janela:
 ```powershell
 $env:PATCH_BUILDER_CONFIG_DIR = "$PWD\target\docker-profile"
 cargo run
+```
+
+### Atualizar um contêiner de teste antigo
+
+Se já criou `patch-builder-deploy` com o Dockerfile anterior, não precisa apagar o contêiner, os arquivos ou as chaves. Com o contêiner em execução, habilite o SFTP interno do OpenSSH e recarregue a configuração:
+
+```powershell
+docker exec patch-builder-deploy sh -ec 'cd /etc/ssh; if ! grep -q "^Subsystem sftp " sshd_config; then sed -i "1i Subsystem sftp internal-sftp" sshd_config; fi; /usr/sbin/sshd -t; kill -HUP 1'
 ```
 
 ## Configurar o app
@@ -73,6 +81,6 @@ O teste usa uma pasta própria em `/tmp` no contêiner. Para reutilizar o mesmo 
 
 ## Servidor real
 
-O usuário precisa de acesso SSH com permissão de executar comandos, Python 3.8 ou superior e leitura e escrita na pasta remota. Não basta uma conta restrita ao SFTP. Use uma pasta dedicada: arquivos publicados recebem permissão `0644`. Não é necessário instalar o Patch Builder no Linux.
+O usuário precisa de leitura e escrita na pasta remota, execução de comandos SSH e SFTP com renomeação atômica (`posix-rename@openssh.com`). O app usa `sh`, `mkdir`, `flock`, `stat` e `sha256sum`, disponíveis inclusive no Alpine da imagem de teste. Não é necessário instalar um agente ou interpretador adicional. `flock` impede dois deploys simultâneos na mesma pasta. Use uma pasta dedicada: arquivos publicados recebem permissão `0644`.
 
 O app compara os ZIPs listados no manifest local e o próprio `manifest.json`. Arquivos ausentes ou com tamanho diferente entram direto no envio. Para os demais, os dois computadores calculam SHA-256 dos bytes reais em paralelo. Só os hashes voltam pela rede. A comparação relê os dados de mesmo tamanho a cada deploy; o tempo depende dos discos e CPUs. O app não remove arquivos extras. Substitui cada arquivo por renomeação e publica o manifest por último. Não há transação única da pasta: se houver interrupção, repita o deploy para concluir.

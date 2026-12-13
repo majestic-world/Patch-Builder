@@ -1,8 +1,9 @@
-//! Publish the built Update tree, never the Source. One SSH channel carries the
-//! inventory, server-side SHA-256 results and the changed files, in that order.
+//! Compare the built Update tree over SSH and publish changed files over SFTP.
 
 mod profile;
+mod remote;
 mod ssh;
+mod upload;
 
 use std::fmt;
 use std::fs::{self, File};
@@ -10,17 +11,14 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use rayon::prelude::*;
 use ring::digest::{Context, SHA256};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufStream};
 use tokio::runtime::Builder;
-use tokio::time::timeout;
 
 use crate::error::{BuildError, io_at};
-use crate::{manifest, workers};
+use crate::manifest;
 pub use profile::Profile;
+use remote::Remote;
 
-const RECEIVER: &str = include_str!("deploy/receiver.py");
 const IO_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug)]
@@ -126,7 +124,7 @@ fn inventory(tree: &Path) -> Result<Vec<Item>, Error> {
     let mut items = Vec::with_capacity(manifest.files.len() + 1);
     for entry in manifest.files {
         let mut name = entry.path;
-        if name.contains(['\\', ':', '\0'])
+        if name.contains(['\\', ':', '\0', '\r', '\n'])
             || name.split('/').any(|part| matches!(part, "" | "." | ".."))
         {
             return Err(Error::Failed(format!(
@@ -155,107 +153,36 @@ pub fn run(
         .block_on(publish(&items, profile, progress))
 }
 
-async fn response(stream: &mut (impl AsyncBufRead + Unpin), limit: usize) -> Result<String, Error> {
-    let mut line = String::new();
-    let mut reader = stream.take(limit.max(4096) as u64 + 1);
-    timeout(IO_TIMEOUT, reader.read_line(&mut line)).await??;
-    if !line.ends_with('\n') {
-        return Err(Error::Failed("SSH receiver disconnected. Check that Python 3 is installed and SSH commands are allowed.".into()));
-    }
-    line.pop();
-    if let Some(error) = line.strip_prefix("ERROR ") {
-        return Err(Error::Failed(format!("Linux server: {error}")));
-    }
-    Ok(line)
-}
-
 async fn publish(
     items: &[Item],
     profile: &Profile,
     progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<Report, Error> {
     let session = ssh::connect(profile).await?;
-    let channel = timeout(IO_TIMEOUT, session.channel_open_session()).await??;
-    // Only the embedded program is shell-quoted. Paths and file names travel as JSON.
-    let command = format!("python3 -I -c '{}'", RECEIVER.replace('\'', "'\\''"));
-    timeout(IO_TIMEOUT, channel.exec(true, command)).await??;
-    let mut stream = BufStream::new(channel.into_stream());
-    let inventory: Vec<_> = items.iter().map(|item| (&item.name, item.size)).collect();
-    let mut request =
-        serde_json::to_vec(&(&profile.destination, inventory)).map_err(io::Error::other)?;
-    request.push(b'\n');
-    timeout(IO_TIMEOUT, stream.write_all(&request)).await??;
-    timeout(IO_TIMEOUT, stream.flush()).await??;
-    let sizes = response(&mut stream, items.len()).await?;
-    if sizes.len() != items.len() || !sizes.bytes().all(|byte| matches!(byte, b'0' | b'1')) {
-        return Err(Error::Failed(
-            "Invalid file inventory from the Linux server.".into(),
-        ));
-    }
-
-    // Hash only equal-size candidates, concurrently on both machines. Missing or
-    // differently sized files go directly to upload, including on first deploy.
-    let local = workers::run(|| {
-        items
-            .par_iter()
-            .zip(sizes.as_bytes())
-            .with_min_len(32)
-            .map_init(Vec::new, |buffer, (item, &same_size)| {
-                if same_size == b'0' {
-                    return Ok(None);
-                }
-                buffer.resize(256 * 1024, 0);
-                item.digest(buffer).map(Some)
-            })
-            .collect::<Result<Vec<_>, _>>()
-    })?;
-    let mut plan = Vec::with_capacity(items.len() + 1);
-    let mut report = Report {
-        sent: 0,
-        reused: 0,
-        bytes: 0,
+    let mut remote = Remote::open(&session, &profile.destination, items).await?;
+    let all: Vec<_> = items.iter().collect();
+    let snapshot = remote.snapshot(&all).await?;
+    let changed = remote.changed(items, &snapshot).await?;
+    let report = Report {
+        sent: changed.len() as u64,
+        reused: (items.len() - changed.len()) as u64,
+        bytes: changed.iter().map(|item| item.size).sum(),
     };
-    for (item, hash) in items.iter().zip(local) {
-        if let Some(hash) = hash
-            && response(&mut stream, 64).await? == hash
-        {
-            plan.push(b'0');
-            report.reused += 1;
-        } else {
-            plan.push(b'1');
-            report.sent += 1;
-            report.bytes += item.size;
-        }
-    }
-    plan.push(b'\n');
-    timeout(IO_TIMEOUT, stream.write_all(&plan)).await??;
-    let mut buffer = vec![0; report.bytes.min(256 * 1024) as usize];
-    let mut sent = 0;
-    for (item, changed) in items.iter().zip(plan) {
+    for item in items {
         item.check()?;
-        if changed == b'0' {
-            continue;
-        }
-        let mut file = File::open(&item.path).map_err(io_at(&item.path))?;
-        let mut remaining = item.size;
-        while remaining > 0 {
-            let length = remaining.min(buffer.len() as u64) as usize;
-            file.read_exact(&mut buffer[..length])
-                .map_err(io_at(&item.path))?;
-            if remaining == length as u64 {
-                item.check()?;
-            }
-            timeout(IO_TIMEOUT, stream.write_all(&buffer[..length])).await??;
-            remaining -= length as u64;
-            sent += length as u64;
-            progress(sent, report.bytes);
-        }
     }
-    timeout(IO_TIMEOUT, stream.flush()).await??;
-    if response(&mut stream, 2).await? != "OK" {
-        return Err(Error::Failed(
-            "The Linux server did not confirm publication.".into(),
-        ));
+    if !changed.is_empty() {
+        let sftp = upload::start(&session).await?;
+        upload::publish(
+            &sftp,
+            &mut remote,
+            &snapshot,
+            &changed,
+            report.bytes,
+            progress,
+        )
+        .await?;
+        sftp.close().await?;
     }
     Ok(report)
 }

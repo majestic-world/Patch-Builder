@@ -40,7 +40,7 @@ impl Profile {
         if self.user.is_empty() {
             return Err("Enter the SSH username.");
         }
-        if self.destination.is_empty() || self.destination.contains(['\\', '\0']) {
+        if self.destination.is_empty() || self.destination.contains(['\\', '\0', '\r', '\n']) {
             return Err("Enter a Linux folder path using / separators.");
         }
         if self.key_path.is_empty() {
