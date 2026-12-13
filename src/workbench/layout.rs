@@ -454,14 +454,6 @@ impl Workbench {
                 })
             })
             .on_click(cx.listener(move |view, _, window, cx| view.act(action, window, cx)))
-            .on_key_down(
-                cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        view.act(action, window, cx);
-                        cx.stop_propagation();
-                    }
-                }),
-            )
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                 let _ = entity.update(cx, |view, cx| view.act(action, window, cx));
             })
