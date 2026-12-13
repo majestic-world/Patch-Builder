@@ -21,6 +21,8 @@ use view::{SUMMARY_PROMPT, Table};
 
 slint::include_modules!();
 
+const NATIVE_WINDOW_SHADOW: bool = cfg!(windows);
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     slint::BackendSelector::new()
         .backend_name("winit".into())
@@ -28,6 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .select()?;
 
     let ui = AppWindow::new()?;
+    ui.set_native_shadow(NATIVE_WINDOW_SHADOW);
     let table = Table::install(&ui);
     if std::env::args().skip(1).any(|arg| arg == "--preview") {
         ui.set_source_path(preview::SOURCE_PATH.into());
@@ -75,7 +78,7 @@ fn native_frame(attributes: WindowAttributes) -> WindowAttributes {
     {
         use slint::winit_030::winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
         attributes
-            .with_undecorated_shadow(true)
+            .with_undecorated_shadow(NATIVE_WINDOW_SHADOW)
             // DWM rounds the window with a hard, jagged clip on GPU-rendered windows. The app paints its
             // own anti-aliased frame with a slightly larger radius inside a transparent window, so that
             // clip only ever cuts pixels that are already transparent; DWM still rounds the shadow.

@@ -1,35 +1,39 @@
-// Light keeps the original palette. Dark uses the Phoenix IDE palette.
+// Light keeps the original palette. Dark uses Phoenix neutrals with stronger contrast for app controls and panels.
 export global Theme {
     in-out property <bool> dark-theme: true;
 
     property <color> phoenix-canvas: #171717;
     property <color> phoenix-panel: #222222;
     property <color> phoenix-chrome: #2A2A2A;
-    property <color> phoenix-border: #333333;
+    property <color> phoenix-border: #5C5C5C;
     property <color> phoenix-selection: #434343;
-    property <color> phoenix-text: #E6E6E6;
-    property <color> phoenix-secondary: #D9D9D9;
-    property <color> phoenix-muted: #B3B3B3;
+    property <color> phoenix-text: #F3F3F3;
+    property <color> phoenix-secondary: #E0E0E0;
+    property <color> phoenix-muted: #C5C5C5;
 
     // Surfaces
     out property <color> surface: root.dark-theme ? root.phoenix-canvas : #FFFFFF;
+    out property <color> comparison-surface: root.dark-theme ? root.phoenix-panel : root.surface;
+    out property <color> raised-surface: root.dark-theme ? #2C2C2C : root.surface;
     out property <color> header: root.dark-theme ? root.phoenix-chrome : #FAFAFA;
-    out property <color> field: root.dark-theme ? root.phoenix-panel : #FAFAFA;
-    out property <color> table-header: root.dark-theme ? root.phoenix-panel : #FAFAFA;
+    out property <color> field: root.dark-theme ? #262626 : #FAFAFA;
+    out property <color> table-header: root.dark-theme ? #303030 : #FAFAFA;
     out property <color> summary: root.dark-theme ? root.phoenix-panel : #F7F7F8;
     out property <color> border: root.dark-theme ? root.phoenix-border : #E5E5E7;
+    out property <color> panel-border: root.dark-theme ? root.phoenix-selection : root.border;
     out property <color> card-border: root.dark-theme ? root.phoenix-border : #EDEDEF;
-    out property <color> field-border: root.dark-theme ? root.phoenix-selection : #DFDFE2;
+    out property <color> field-border: root.dark-theme ? #787878 : #DFDFE2;
     out property <color> header-border: root.dark-theme ? root.phoenix-border : #EDEDEF;
-    out property <color> field-border-hover: root.dark-theme ? #585858 : #C7C7CB;
-    out property <color> guide: root.dark-theme ? root.phoenix-selection : #DCDCDF;
-    out property <color> row-hover: root.dark-theme ? root.phoenix-chrome : #F6F6F7;
-    out property <color> row-selected: root.dark-theme ? root.phoenix-selection : #F0F0F1;
+    out property <color> field-border-hover: root.dark-theme ? #8C8C8C : #C7C7CB;
+    out property <color> guide: root.dark-theme ? root.phoenix-border : #DCDCDF;
+    out property <color> row-hover: root.dark-theme ? root.table-header : #F6F6F7;
+    out property <color> row-selected: root.dark-theme ? #505050 : #F0F0F1;
     out property <color> scroll-track: root.dark-theme ? root.phoenix-panel : #EFEFF1;
-    out property <color> scroll-thumb: root.dark-theme ? #585858 : #C9C9CD;
-    out property <color> scroll-thumb-hover: root.dark-theme ? #696969 : #ACACB1;
-    out property <color> scroll-thumb-pressed: root.dark-theme ? #8C8C8C : #8E8E94;
-    out property <color> window-border: root.dark-theme ? root.phoenix-border : #D9D9DC;
+    out property <color> scroll-thumb: root.dark-theme ? #808080 : #C9C9CD;
+    out property <color> scroll-thumb-hover: root.dark-theme ? #919191 : #ACACB1;
+    out property <color> scroll-thumb-pressed: root.dark-theme ? #A6A6A6 : #8E8E94;
+    out property <color> window-border: root.dark-theme ? #3A3A3A : #D9D9DC;
+    out property <color> dialog-border: root.dark-theme ? root.phoenix-border : root.window-border;
     out property <color> card-shadow: root.dark-theme ? #00000040 : #0000000A;
     out property <color> modal-scrim: root.dark-theme ? #000000A6 : #27272A60;
 
@@ -43,13 +47,13 @@ export global Theme {
 
     // Primary and secondary actions
     out property <color> accent: root.dark-theme ? root.phoenix-text : #333333;
-    out property <color> accent-hover: root.dark-theme ? #EEEEEE : #444444;
+    out property <color> accent-hover: root.dark-theme ? #FFFFFF : #444444;
     out property <color> accent-pressed: root.dark-theme ? root.phoenix-secondary : #222222;
-    out property <color> accent-disabled: root.dark-theme ? root.phoenix-border : #C4C4C8;
+    out property <color> accent-disabled: root.dark-theme ? #333333 : #C4C4C8;
     out property <color> accent-foreground: root.dark-theme ? root.phoenix-canvas : #FFFFFF;
-    out property <color> accent-disabled-foreground: root.dark-theme ? #969696 : #FFFFFF;
+    out property <color> accent-disabled-foreground: root.dark-theme ? #B3B3B3 : #FFFFFF;
     out property <color> accent-progress-overlay: root.dark-theme ? #17171724 : #FFFFFF2E;
-    out property <color> accent-fill: root.dark-theme ? root.phoenix-border : #EBEBED;
+    out property <color> accent-fill: root.dark-theme ? root.phoenix-selection : #EBEBED;
     out property <brush> logo: root.dark-theme
         ? @linear-gradient(135deg, root.phoenix-selection 0%, root.phoenix-panel 100%)
         : @linear-gradient(135deg, #4A4A4A 0%, #222222 100%);
@@ -58,22 +62,22 @@ export global Theme {
     // File status
     out property <color> new-dot: root.dark-theme ? root.new-text : #1E9E55;
     out property <color> new-text: root.dark-theme ? #82D99F : #18924A;
-    out property <color> new-fill: root.dark-theme ? root.new-text.with-alpha(0.12) : #DEF4E7;
+    out property <color> new-fill: root.dark-theme ? #283B30 : #DEF4E7;
     out property <color> changed-dot: root.dark-theme ? root.changed-text : #DF8E10;
     out property <color> changed-text: root.dark-theme ? #F7D28E : #C8770A;
-    out property <color> changed-fill: root.dark-theme ? root.changed-text.with-alpha(0.12) : #FDF0DC;
-    out property <color> unchanged-dot: root.dark-theme ? #969696 : #A6B0C7;
+    out property <color> changed-fill: root.dark-theme ? #443A27 : #FDF0DC;
+    out property <color> unchanged-dot: root.dark-theme ? #A3A3A3 : #A6B0C7;
     out property <color> unchanged-pill-dot: root.dark-theme ? root.phoenix-muted : #6B7390;
     out property <color> unchanged-text: root.dark-theme ? root.phoenix-secondary : #535F80;
-    out property <color> unchanged-fill: root.dark-theme ? root.phoenix-border : #ECEEF3;
+    out property <color> unchanged-fill: root.dark-theme ? root.phoenix-selection : #ECEEF3;
 
     // Summary badges
-    out property <color> neutral-fill: root.dark-theme ? root.phoenix-border : #EDEDEF;
+    out property <color> neutral-fill: root.dark-theme ? root.phoenix-selection : #EDEDEF;
     out property <color> neutral-icon: root.dark-theme ? root.phoenix-secondary : #3A3A3E;
 
     // Window controls
-    out property <color> control-hover: root.dark-theme ? root.phoenix-border : #EDEDEF;
-    out property <color> control-pressed: root.dark-theme ? root.phoenix-selection : #E2E2E5;
+    out property <color> control-hover: root.dark-theme ? root.phoenix-selection : #EDEDEF;
+    out property <color> control-pressed: root.dark-theme ? root.phoenix-border : #E2E2E5;
     out property <color> close-hover: root.dark-theme ? root.phoenix-selection : #3A3A3E;
     out property <color> close-pressed: root.dark-theme ? root.phoenix-border : #27272A;
 }

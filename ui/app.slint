@@ -143,6 +143,7 @@ export component AppWindow inherits Window {
     in property <float> scan-progress;
     // The last Scan found something to publish.
     in property <bool> can-build;
+    in property <bool> native-shadow;
     in-out property <bool> hash-blake3: true;
     in-out property <bool> hash-crc32: false;
     in-out property <bool> dark-theme <=> Theme.dark-theme;
@@ -181,6 +182,8 @@ export component AppWindow inherits Window {
 
     // Larger than the 8px DWM rounds the window with, so its un-anti-aliased clip stays outside this curve.
     property <length> corner-radius: root.maximized ? 0 : 10px;
+    // Winit's Windows shadow extends the client area one physical pixel below the visible window.
+    property <length> frame-height: root.native-shadow && !root.maximized ? root.height - 1phx : root.height;
 
     property <string> error-heading;
     property <string> error-message;
@@ -195,13 +198,15 @@ export component AppWindow inherits Window {
         x: 0px;
         y: 0px;
         width: root.width;
-        height: root.height;
+        height: root.frame-height;
         corner-radius: root.corner-radius;
         heading: root.error-heading;
         message: root.error-message;
     }
 
     Rectangle {
+        y: 0px;
+        height: root.frame-height;
         background: Theme.surface;
         border-radius: root.corner-radius;
     }
@@ -334,6 +339,8 @@ export component AppWindow inherits Window {
 
     // Drawn over the content so the header cannot hide it.
     if !root.maximized: Rectangle {
+        y: 0px;
+        height: root.frame-height;
         border-radius: root.corner-radius;
         border-width: 1px;
         border-color: Theme.window-border;

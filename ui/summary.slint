@@ -23,7 +23,7 @@ component StatCard inherits Rectangle {
     in property <string> detail;
 
     height: root.detail == "" ? 99px : 114px;
-    background: Theme.surface;
+    background: Theme.raised-surface;
     border-radius: 10px;
     border-width: 1px;
     border-color: Theme.card-border;
@@ -90,7 +90,7 @@ export component BuildSummary inherits Rectangle {
     background: Theme.summary;
     border-radius: 12px;
     border-width: 1px;
-    border-color: Theme.border;
+    border-color: Theme.panel-border;
 
     Rectangle {
         x: 18px;
