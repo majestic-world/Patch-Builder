@@ -56,6 +56,28 @@ impl From<BuildError> for Error {
     }
 }
 
+#[derive(Clone, Debug)]
+pub enum Progress {
+    ReadingLocal,
+    Connecting,
+    ReadingRemote,
+    Comparing {
+        checked: usize,
+        total: usize,
+        hashed: u64,
+        bytes: u64,
+        waiting_for: Option<String>,
+    },
+    Verifying,
+    Uploading {
+        sent: u64,
+        total: u64,
+    },
+    Publishing,
+}
+
+type Notify<'a> = dyn Fn(Progress) + Sync + 'a;
+
 #[derive(Debug)]
 pub struct Report {
     pub sent: u64,
@@ -99,7 +121,7 @@ impl Item {
         Ok(())
     }
 
-    fn digest(&self, buffer: &mut [u8]) -> Result<String, BuildError> {
+    fn digest(&self, buffer: &mut [u8], advance: &dyn Fn(u64)) -> Result<String, BuildError> {
         let mut file = File::open(&self.path).map_err(io_at(&self.path))?;
         let mut digest = Context::new(&SHA256);
         loop {
@@ -108,6 +130,7 @@ impl Item {
                 break;
             }
             digest.update(&buffer[..length]);
+            advance(length as u64);
         }
         Ok(hex::encode(digest.finish()))
     }
@@ -138,14 +161,11 @@ fn inventory(tree: &Path) -> Result<Vec<Item>, Error> {
     Ok(items)
 }
 
-pub fn run(
-    tree: &Path,
-    profile: &Profile,
-    progress: &(dyn Fn(u64, u64) + Sync),
-) -> Result<Report, Error> {
+pub fn run(tree: &Path, profile: &Profile, progress: &Notify<'_>) -> Result<Report, Error> {
     profile
         .validate()
         .map_err(|message| Error::Failed(message.into()))?;
+    progress(Progress::ReadingLocal);
     let items = inventory(tree)?;
     Builder::new_current_thread()
         .enable_all()
@@ -156,13 +176,16 @@ pub fn run(
 async fn publish(
     items: &[Item],
     profile: &Profile,
-    progress: &(dyn Fn(u64, u64) + Sync),
+    progress: &Notify<'_>,
 ) -> Result<Report, Error> {
+    progress(Progress::Connecting);
     let session = ssh::connect(profile).await?;
+    progress(Progress::ReadingRemote);
     let mut remote = Remote::open(&session, &profile.destination, items).await?;
     let all: Vec<_> = items.iter().collect();
     let snapshot = remote.snapshot(&all).await?;
-    let changed = remote.changed(items, &snapshot).await?;
+    let changed = remote.changed(items, &snapshot, progress).await?;
+    progress(Progress::Verifying);
     let report = Report {
         sent: changed.len() as u64,
         reused: (items.len() - changed.len()) as u64,
@@ -172,6 +195,10 @@ async fn publish(
         item.check()?;
     }
     if !changed.is_empty() {
+        progress(Progress::Uploading {
+            sent: 0,
+            total: report.bytes,
+        });
         let sftp = upload::start(&session).await?;
         upload::publish(
             &sftp,
@@ -179,7 +206,13 @@ async fn publish(
             &snapshot,
             &changed,
             report.bytes,
-            progress,
+            &|sent, total| {
+                progress(if sent == total {
+                    Progress::Publishing
+                } else {
+                    Progress::Uploading { sent, total }
+                });
+            },
         )
         .await?;
         sftp.close().await?;

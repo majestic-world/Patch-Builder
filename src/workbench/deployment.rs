@@ -1,16 +1,18 @@
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, Div, Entity, FocusHandle, FontWeight, Role, Window, div, prelude::*, px, relative,
-    rgba,
+    Context, Div, Entity, FocusHandle, FontWeight, Role, Task, Window, div, prelude::*, px,
+    relative, rgba,
 };
 use rfd::AsyncFileDialog;
 
 use super::field::Field;
 use super::theme::Theme;
 use super::{Action, Done, Workbench};
-use crate::deploy::{Error, Profile, Report, run};
-use crate::format::{bytes, noun};
+use crate::deploy::{Error, Profile, Progress, Report, run};
+use crate::format::{bytes, count, noun};
 
 const HOST: usize = 0;
 const PORT: usize = 1;
@@ -37,7 +39,12 @@ pub(super) enum Dialog {
         problem: Option<String>,
     },
     Trust(Profile),
-    Running(String),
+    Running {
+        address: String,
+        started: Instant,
+        progress: Arc<Mutex<Progress>>,
+        _refresh: Task<()>,
+    },
     Result {
         title: &'static str,
         detail: String,
@@ -53,7 +60,7 @@ impl Dialog {
                     || (*saved && action == Action::Forget)
             }
             Self::Trust(_) => matches!(action, Action::Close | Action::Trust),
-            Self::Running(_) => false,
+            Self::Running { .. } => false,
             Self::Result { .. } => action == Action::Close,
         }
     }
@@ -211,11 +218,27 @@ impl Workbench {
             return;
         }
         let tree = PathBuf::from(self.session.settings.update_tree.as_str());
-        self.session.progress = 0;
-        self.dialog = Some(Dialog::Running(profile.address()));
+        // Sample the latest counters instead of queueing a UI event for every
+        // chunk. Dropping the dialog also stops the elapsed-time refresh.
+        let progress = Arc::new(Mutex::new(Progress::ReadingLocal));
+        self.dialog = Some(Dialog::Running {
+            address: profile.address(),
+            started: Instant::now(),
+            progress: progress.clone(),
+            _refresh: cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(200))
+                        .await;
+                    if view.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            }),
+        });
         window.focus(&self.root_focus, cx);
-        self.launch(Some(Action::Deploy), window, cx, move |progress| {
-            let result = run(&tree, &profile, progress);
+        self.launch(Some(Action::Deploy), window, cx, move |_| {
+            let result = run(&tree, &profile, &|state| *progress.lock().unwrap() = state);
             Done::Deploy(Box::new(profile), result)
         });
     }
@@ -366,23 +389,21 @@ impl Workbench {
                     );
                 "Verify server identity"
             }
-            Dialog::Running(address) => {
-                let progress = self.session.progress;
+            Dialog::Running {
+                address,
+                started,
+                progress,
+                ..
+            } => {
+                let state = progress.lock().unwrap().clone();
                 content = content
-                    .child(address.clone())
                     .child(
-                        div().h(px(6.)).rounded(px(3.)).bg(theme.hover).child(
-                            div()
-                                .h_full()
-                                .w(relative(f32::from(progress) / 100.))
-                                .bg(theme.highlight),
-                        ),
+                        div()
+                            .text_color(theme.muted)
+                            .truncate()
+                            .child(address.clone()),
                     )
-                    .child(if progress == 0 {
-                        "Connecting and comparing files…".into()
-                    } else {
-                        format!("Uploading changes… {progress}%")
-                    });
+                    .child(deploy_progress(state, started.elapsed(), theme));
                 "Deploying to Linux"
             }
             Dialog::Result {
@@ -425,7 +446,7 @@ impl Workbench {
                     .child(title),
             )
             .child(content.flex_none())
-            .when(!matches!(dialog, Dialog::Running(_)), |panel| {
+            .when(!matches!(dialog, Dialog::Running { .. }), |panel| {
                 panel.child(footer.flex_none())
             });
         div()
@@ -439,4 +460,105 @@ impl Workbench {
             .bg(rgba(0x10151bbb))
             .child(panel)
     }
+}
+
+fn deploy_progress(state: Progress, elapsed: Duration, theme: Theme) -> Div {
+    let (stage, detail, fraction) = match state {
+        Progress::ReadingLocal => ("Reading local files", None, None),
+        Progress::Connecting => ("Connecting via SSH", None, None),
+        Progress::ReadingRemote => ("Checking remote folders and file sizes", None, None),
+        Progress::Comparing {
+            checked,
+            total,
+            hashed,
+            bytes,
+            waiting_for,
+        } => {
+            let detail = match waiting_for {
+                Some(name) => format!("Waiting for server hash: {name}"),
+                None => "Calculating local SHA-256 hashes…".into(),
+            };
+            let fraction = if bytes == 0 {
+                1.
+            } else {
+                hashed as f64 / bytes as f64
+            };
+            return progress_row(
+                format!(
+                    "Comparing files · {} of {} checked",
+                    count(checked as u64),
+                    count(total as u64)
+                ),
+                Some(detail),
+                Some(fraction),
+                elapsed,
+                theme,
+            );
+        }
+        Progress::Verifying => ("Verifying the Update tree", None, None),
+        Progress::Uploading { sent, total } => (
+            "Uploading changes",
+            Some(format!("{} of {}", bytes(sent), bytes(total))),
+            (total != 0).then(|| sent as f64 / total as f64),
+        ),
+        Progress::Publishing => ("Finishing publication", None, None),
+    };
+    progress_row(stage.to_owned(), detail, fraction, elapsed, theme)
+}
+
+fn progress_row(
+    stage: String,
+    detail: Option<String>,
+    fraction: Option<f64>,
+    elapsed: Duration,
+    theme: Theme,
+) -> Div {
+    let seconds = elapsed.as_secs();
+    let clock = format!("{}:{:02}", seconds / 60, seconds % 60);
+    let mut row = div()
+        .id("deploy-progress")
+        .role(Role::ProgressIndicator)
+        .aria_label(stage.clone())
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(stage))
+                .when_some(fraction, |row, value| {
+                    row.child(
+                        div()
+                            .text_color(theme.highlight)
+                            .child(format!("{}%", (value * 100.).floor() as u64)),
+                    )
+                })
+                .child(div().text_color(theme.muted).child(clock)),
+        );
+    if let Some(value) = fraction {
+        row = row
+            .aria_min_numeric_value(0.)
+            .aria_max_numeric_value(100.)
+            .aria_numeric_value(value * 100.)
+            .child(
+                div()
+                    .h(px(6.))
+                    .rounded(px(3.))
+                    .bg(theme.hover)
+                    .overflow_hidden()
+                    .child(div().h_full().w(relative(value as f32)).bg(theme.highlight)),
+            );
+    }
+    if let Some(text) = detail {
+        row = row.aria_description(text.clone()).child(
+            div()
+                .truncate()
+                .text_size(px(13.))
+                .text_color(theme.muted)
+                .child(text),
+        );
+    }
+    div().child(row)
 }

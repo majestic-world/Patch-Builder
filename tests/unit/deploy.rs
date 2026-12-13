@@ -85,7 +85,7 @@ fn linux_incremental_deploy() {
         password: "patch-test".into(),
         ..Profile::default()
     };
-    let deploy = |profile: &Profile| run(&tree, profile, &|_, _| {});
+    let deploy = |profile: &Profile| run(&tree, profile, &|_| {});
     let Error::Trust(fingerprint) = deploy(&profile).unwrap_err() else {
         panic!("expected host verification")
     };
@@ -113,7 +113,49 @@ fn linux_incremental_deploy() {
         || remote(r#"cd "$1"; stat -c '%i %y' manifest.json System/a.dat.zip untouched.zip"#);
     let original = stamps();
     remote(r#"test "$(stat -c %a "$1/manifest.json")" = 644"#);
-    let repeat = deploy(&profile).unwrap();
+    let updates = std::sync::Mutex::new(Vec::new());
+    let repeat = run(&tree, &profile, &|event| {
+        updates.lock().unwrap().push(event)
+    })
+    .unwrap();
+    let updates = updates.into_inner().unwrap();
+    assert!(
+        !updates
+            .iter()
+            .any(|p| matches!(p, Progress::Uploading { .. } | Progress::Publishing))
+    );
+    let checks: Vec<_> = updates
+        .iter()
+        .filter_map(|p| match p {
+            Progress::Comparing {
+                checked,
+                total,
+                hashed,
+                bytes,
+                waiting_for,
+            } => {
+                assert_eq!(*total, 3);
+                assert_eq!(*bytes, first.bytes * 2);
+                if let Some(file) = waiting_for {
+                    assert!(tree.join(file).is_file());
+                }
+                Some((*checked, *hashed))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        checks
+            .iter()
+            .any(|&(checked, hashed)| checked == 0 && hashed > 0)
+    );
+    assert!(checks.iter().any(|&(checked, _)| checked == 1));
+    assert!(
+        checks
+            .windows(2)
+            .all(|pair| pair[0].0 <= pair[1].0 && pair[0].1 <= pair[1].1)
+    );
+    assert_eq!(checks.last(), Some(&(3, first.bytes * 2)));
     assert_eq!((repeat.sent, repeat.bytes, repeat.reused), (0, 0, 3));
     assert_eq!(stamps(), original);
 
@@ -167,7 +209,10 @@ fn linux_incremental_deploy() {
     fs::write(source.join("System/a.dat"), b"changed again").unwrap();
     build_tree(&source, &tree);
     let race = std::sync::Once::new();
-    let failed = run(&tree, &profile, &|_, _| {
+    let failed = run(&tree, &profile, &|event| {
+        if !matches!(event, Progress::Uploading { sent, .. } if sent > 0) {
+            return;
+        }
         race.call_once(|| {
             remote(r#"cd "$1"; cp System/a.dat.zip other; mv other System/a.dat.zip"#);
         });

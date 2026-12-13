@@ -3,13 +3,14 @@
 //! followed by newline-delimited paths and a blank line.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Mutex;
 
 use rayon::prelude::*;
 use russh::{ChannelStream, client};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufStream};
 use tokio::time::timeout;
 
-use super::{Error, IO_TIMEOUT, Item, ssh::HostVerifier};
+use super::{Error, IO_TIMEOUT, Item, Notify, Progress, ssh::HostVerifier};
 use crate::workers;
 
 const COMMAND: &str = r#"
@@ -144,60 +145,92 @@ impl Remote {
         &mut self,
         items: &'a [Item],
         snapshot: &Snapshot,
+        progress: &Notify<'_>,
     ) -> Result<Vec<&'a Item>, Error> {
-        let mut changed = vec![false; items.len()];
-        let mut candidates = Vec::with_capacity(BATCH);
-        for (batch, flags) in items.chunks(BATCH).zip(changed.chunks_mut(BATCH)) {
-            candidates.clear();
-            for (index, item) in batch.iter().enumerate() {
-                let stamp = &snapshot[&item.name];
-                if stamp == "missing"
-                    || stamp
-                        .split_once(' ')
-                        .and_then(|(size, _)| size.parse().ok())
-                        != Some(item.size)
-                {
-                    flags[index] = true;
-                } else {
-                    candidates.push(index);
+        let mut changed = vec![true; items.len()];
+        let mut candidates = Vec::new();
+        let mut bytes = 0;
+        for (index, item) in items.iter().enumerate() {
+            let size = snapshot[&item.name]
+                .split_once(' ')
+                .and_then(|(size, _)| size.parse().ok());
+            if size == Some(item.size) {
+                candidates.push(index);
+                // Count both local bytes read and bytes confirmed by a remote hash.
+                bytes += 2 * item.size;
+            }
+        }
+        let mut checked = items.len() - candidates.len();
+        let mut hashed = 0;
+        let report = |checked, hashed, waiting_for| {
+            progress(Progress::Comparing {
+                checked,
+                total: items.len(),
+                hashed,
+                bytes,
+                waiting_for,
+            })
+        };
+        report(checked, hashed, None);
+        for batch in candidates.chunks(BATCH) {
+            // sha256sum can buffer stdout until it exits. Pipeline smaller groups
+            // for large Archives, without adding a network round trip per group.
+            let mut groups = Vec::new();
+            let mut start = 0;
+            let mut size = 0;
+            for (i, &index) in batch.iter().enumerate() {
+                size += items[index].size;
+                if size >= 32 * 1024 * 1024 || i + 1 == batch.len() {
+                    let group = &batch[start..=i];
+                    self.request("hash", group.iter().map(|&j| items[j].name.as_str()))
+                        .await?;
+                    groups.push(group);
+                    start = i + 1;
+                    size = 0;
                 }
             }
-            if candidates.is_empty() {
-                continue;
-            }
-            self.request(
-                "hash",
-                candidates.iter().map(|&index| batch[index].name.as_str()),
-            )
-            .await?;
-            // The remote process hashes this batch while the local pool reads it.
+            // Serialize progress from parallel readers so the bar never regresses.
+            let read = Mutex::new(hashed);
+            let advance = |n| {
+                let mut done = read.lock().unwrap();
+                *done += n;
+                report(checked, *done, None);
+            };
             let hashes = workers::run(|| {
-                candidates
+                batch
                     .par_iter()
                     .map_init(
                         || vec![0; 256 * 1024],
-                        |buffer, &index| batch[index].digest(buffer),
+                        |buffer, &index| items[index].digest(buffer, &advance),
                     )
                     .collect::<Result<Vec<_>, _>>()
             })?;
-            for (&index, local) in candidates.iter().zip(hashes) {
-                let item = &batch[index];
-                let line = response(&mut self.stream).await?;
-                let Some((hash, name)) = line.split_once("  ./") else {
-                    return Err(Error::Failed("Invalid sha256sum response.".into()));
-                };
-                if name != item.name
-                    || hash.len() != 64
-                    || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-                {
-                    return Err(Error::Failed(format!(
-                        "Invalid checksum for {}.",
-                        item.name
-                    )));
+            hashed = read.into_inner().unwrap();
+            let mut local = hashes.into_iter();
+            for group in groups {
+                for &index in group {
+                    let item = &items[index];
+                    report(checked, hashed, Some(item.name.clone()));
+                    let line = response(&mut self.stream).await?;
+                    let Some((hash, name)) = line.split_once("  ./") else {
+                        return Err(Error::Failed("Invalid sha256sum response.".into()));
+                    };
+                    if name != item.name
+                        || hash.len() != 64
+                        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        return Err(Error::Failed(format!(
+                            "Invalid checksum for {}.",
+                            item.name
+                        )));
+                    }
+                    changed[index] = hash != local.next().expect("one local digest per candidate");
+                    checked += 1;
+                    hashed += item.size;
                 }
-                flags[index] = hash != local;
+                self.finish().await?;
             }
-            self.finish().await?;
+            report(checked, hashed, None);
         }
         Ok(items
             .iter()
