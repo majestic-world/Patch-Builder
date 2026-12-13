@@ -1,5 +1,6 @@
 //! Folders, hash selection, and appearance remembered between sessions in the user's app-data folder.
 
+use std::env;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -28,9 +29,12 @@ impl Default for Settings {
     }
 }
 
-/// `%APPDATA%\Patch Builder\settings.json` on Windows; the platform config folder elsewhere.
+/// The platform config folder, or a process-local override for isolated profiles.
 fn file() -> io::Result<PathBuf> {
-    let config = dirs::config_dir()
+    let config = env::var_os("PATCH_BUILDER_CONFIG_DIR")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::config_dir)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no app-data folder for this user"))?;
     Ok(config.join("Patch Builder").join("settings.json"))
 }

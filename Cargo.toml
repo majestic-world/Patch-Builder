@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+async-channel = "2"
 blake3 = { version = "1.8.7", features = ["mmap", "rayon"] }
 crc32fast = "1.5"
 dirs = "7.0.0"
