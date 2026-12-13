@@ -38,6 +38,7 @@ icons!(
     "chevrons-up-down",
     "close",
     "compare",
+    "dot-grid",
     "empty-folder",
     "file",
     "folder",

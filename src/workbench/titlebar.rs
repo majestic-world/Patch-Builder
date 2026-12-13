@@ -57,12 +57,12 @@ impl Workbench {
             .bg(if self.menu.open {
                 theme.hover
             } else {
-                theme.panel
+                theme.titlebar
             })
-            .border_color(theme.panel)
+            .border_color(theme.titlebar)
             .text_size(px(17.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(icon("icons/logo-mark.svg", theme.text, 27.))
+            .child(icon("icons/logo-mark.svg", theme.highlight, 27.))
             .child("Patch Builder")
             .child(icon("icons/chevron-down.svg", theme.muted, 15.))
     }

@@ -99,7 +99,7 @@ pub(super) fn build_plan(
                     if published { "Re-zipped" } else { "To re-zip" },
                     zipped,
                     (!published).then_some(summary.rezip_bytes),
-                    theme.accent,
+                    theme.highlight,
                     theme,
                 ))
                 .child(archive_row(
@@ -121,7 +121,7 @@ pub(super) fn build_plan(
         );
 
     let ink = if impact.has_work {
-        theme.accent
+        theme.highlight
     } else {
         theme.new
     };
@@ -272,7 +272,7 @@ fn reuse_chart(reused: u64, total: u64, diameter: Pixels, theme: Theme) -> State
                 .bg(if reused == total {
                     theme.new
                 } else {
-                    theme.accent
+                    theme.highlight
                 })
                 .when(reused > 0 && reused < total, |ring| {
                     ring.child(

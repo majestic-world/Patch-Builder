@@ -1,6 +1,6 @@
 use gpui::{
-    AccessibleAction, Context, Div, FontWeight, IntoElement, Render, Role, SharedString, Stateful,
-    Toggled, Window, deferred, div, prelude::*, px, relative, rgba, svg,
+    AccessibleAction, Bounds, Context, Div, FontWeight, IntoElement, Render, Role, SharedString,
+    Stateful, Toggled, Window, canvas, deferred, div, point, prelude::*, px, relative, rgba, size, svg,
 };
 
 use super::plan::build_plan;
@@ -42,6 +42,7 @@ impl Render for Workbench {
                     cx.stop_propagation();
                 }
             }))
+            .child(dot_grid(theme))
             .child(self.command_area(window, theme, cx))
             .child(
                 div()
@@ -125,6 +126,38 @@ impl Render for Workbench {
     }
 }
 
+fn dot_grid(theme: Theme) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            // Reuse one atlas tile across window sizes instead of painting each dot.
+            let tile = px(256.);
+            let color = theme.dots.into();
+            let mut y = bounds.top();
+            while y < bounds.bottom() {
+                let mut x = bounds.left();
+                while x < bounds.right() {
+                    if let Err(error) = window.paint_svg(
+                        Bounds::new(point(x, y), size(tile, tile)),
+                        "icons/dot-grid.svg".into(),
+                        None,
+                        Default::default(),
+                        color,
+                        cx,
+                    ) {
+                        eprintln!("Failed to paint dot grid: {error}");
+                        return;
+                    }
+                    x += tile;
+                }
+                y += tile;
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 impl Workbench {
     fn move_focus(&mut self, backward: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
@@ -165,7 +198,7 @@ impl Workbench {
                     .items_center()
                     .border_b_1()
                     .border_color(theme.border)
-                    .bg(theme.panel)
+                    .bg(theme.titlebar)
                     .child(self.title_button(theme, cx))
                     .child(self.title_drag_area(theme))
                     .child(
@@ -181,8 +214,8 @@ impl Workbench {
                         )
                         .size(px(36.))
                         .px_0()
-                        .bg(theme.panel)
-                        .border_color(theme.panel)
+                        .bg(theme.titlebar)
+                        .border_color(theme.titlebar)
                         .child(icon(
                             if dark {
                                 "icons/sun.svg"
