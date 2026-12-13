@@ -40,6 +40,10 @@ fn file() -> io::Result<PathBuf> {
     Ok(config.join("Patch Builder").join("settings.json"))
 }
 
+pub fn deploy_file() -> io::Result<PathBuf> {
+    Ok(file()?.with_file_name("deploy.dat"))
+}
+
 /// Saved settings; a first run, or a file this version cannot read, uses defaults.
 pub fn load() -> Settings {
     file().and_then(fs::read).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()

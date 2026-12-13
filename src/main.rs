@@ -2,6 +2,7 @@
 
 mod build;
 mod comparison;
+mod deploy;
 mod desktop;
 mod error;
 mod format;

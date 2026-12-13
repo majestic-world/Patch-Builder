@@ -1,5 +1,7 @@
 //! GPUI publishing workbench. The entity owns its session and receives worker events on the UI thread.
 
+mod deployment;
+mod field;
 mod files;
 mod layout;
 mod plan;
@@ -18,6 +20,7 @@ use gpui::{AppContext, Context, FocusHandle, KeyBinding, SharedString, Window, a
 use self::files::Comparison;
 
 use crate::build::{self, Report};
+use crate::deploy;
 use crate::desktop;
 use crate::error::BuildError;
 use crate::manifest::HashAlgorithm;
@@ -39,6 +42,13 @@ enum Action {
     Dismiss,
     Menu,
     Exit,
+    Deploy,
+    Configure,
+    Save,
+    Browse,
+    Close,
+    Trust,
+    Forget,
 }
 
 #[derive(Clone, Copy)]
@@ -86,7 +96,7 @@ impl Folder {
 
 actions!(patch_builder, [FocusNext, FocusPrevious]);
 
-const ACTIONS: [Action; 11] = [
+const ACTIONS: [Action; 18] = [
     Action::Source,
     Action::UpdateTree,
     Action::Rescan,
@@ -98,6 +108,13 @@ const ACTIONS: [Action; 11] = [
     Action::Dismiss,
     Action::Menu,
     Action::Exit,
+    Action::Deploy,
+    Action::Configure,
+    Action::Save,
+    Action::Browse,
+    Action::Close,
+    Action::Trust,
+    Action::Forget,
 ];
 
 struct Workbench {
@@ -107,6 +124,7 @@ struct Workbench {
     root_focus: FocusHandle,
     notice_origin: Option<FocusHandle>,
     menu: titlebar::Menu,
+    dialog: Option<deployment::Dialog>,
 }
 
 pub fn run(in_preview: bool) {
@@ -146,6 +164,7 @@ pub fn run(in_preview: bool) {
                             root_focus: cx.focus_handle(),
                             notice_origin: None,
                             menu: titlebar::Menu::new(cx),
+                            dialog: None,
                         };
                         cx.observe_window_activation(window, |view, window, cx| {
                             if !window.is_window_active() {
@@ -178,10 +197,15 @@ impl Workbench {
         if self.session.notice().is_some() {
             return action == Action::Dismiss;
         }
+        if let Some(dialog) = &self.dialog {
+            return dialog.available(action);
+        }
         let idle = self.session.activity == Activity::Idle;
         let algorithm = self.session.settings.hash_algorithm;
         match action {
             Action::Source | Action::UpdateTree => idle,
+            Action::Configure | Action::Deploy => idle,
+            Action::Save | Action::Browse | Action::Close | Action::Trust | Action::Forget => false,
             Action::Rescan => self.session.can_scan(),
             Action::Build => self.session.can_build(),
             Action::Blake3 => idle && algorithm != HashAlgorithm::Blake3,
@@ -206,6 +230,13 @@ impl Workbench {
             Action::UpdateTree => self.pick_folder(Folder::UpdateTree, window, cx),
             Action::Rescan => self.scan(Some(action), window, cx),
             Action::Build => self.build(window, cx),
+            Action::Deploy
+            | Action::Configure
+            | Action::Save
+            | Action::Browse
+            | Action::Close
+            | Action::Trust
+            | Action::Forget => self.deploy_action(action, window, cx),
             Action::Blake3 | Action::Crc32 => {
                 self.session.settings.hash_algorithm =
                     match (self.session.settings.hash_algorithm, action) {
@@ -317,6 +348,7 @@ impl Workbench {
             let done = work(&|done, total| report_progress(&sender, &reported, done, total));
             let _ = sender.try_send(Event::Done(Box::new(done)));
         }) {
+            self.dialog = None;
             self.session.worker_stopped();
             self.session.report("Worker not started", error.to_string());
             self.comparison.clear();
@@ -347,6 +379,12 @@ impl Workbench {
                 }
             }
             let _ = view.update_in(cx, |view, window, cx| {
+                if view.dialog.take().is_some() {
+                    view.session.report(
+                        "Deploy failed",
+                        "The deployment worker stopped unexpectedly.",
+                    );
+                }
                 view.session.worker_stopped();
                 view.comparison.clear();
                 view.refresh(origin, window, cx);
@@ -363,6 +401,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         match done {
+            Done::Deploy(profile, result) => self.finish_deploy(*profile, result, window, cx),
             Done::Scan(result) => {
                 self.session.finish_scan(result);
                 if let Some(files) = self.session.files() {
@@ -390,6 +429,7 @@ impl Workbench {
 enum Done {
     Scan(Result<Plan, BuildError>),
     Build(Plan, Result<Report, BuildError>),
+    Deploy(Box<deploy::Profile>, Result<deploy::Report, deploy::Error>),
 }
 
 enum Event {

@@ -78,7 +78,11 @@ pub fn read(update_tree: &Path) -> Result<Option<Manifest>, ReadError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(ReadError::Io(error)),
     };
-    let manifest: Manifest = serde_json::from_slice(&bytes).map_err(ReadError::Invalid)?;
+    decode(&bytes).map(Some)
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Manifest, ReadError> {
+    let manifest: Manifest = serde_json::from_slice(bytes).map_err(ReadError::Invalid)?;
     if manifest.files.iter().any(|entry| {
         (manifest.hash_algorithm == HashAlgorithm::Both) != entry.crc32.is_some()
     }) {
@@ -86,7 +90,7 @@ pub fn read(update_tree: &Path) -> Result<Option<Manifest>, ReadError> {
             "CRC32 field does not match the manifest hash algorithm",
         )));
     }
-    Ok(Some(manifest))
+    Ok(manifest)
 }
 
 /// Replaces the Manifest in one step, so a Launcher never reads a half-written file.

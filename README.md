@@ -6,6 +6,7 @@ Desktop tool that turns a game client folder (for example, Lineage 2) into an Up
 
 1. **Scan** hashes every file in the Source with the selected algorithms and compares it with the `manifest.json` already in the Update tree. It runs when the app opens, when a folder or hash selection changes, and on Rescan.
 2. **Build** applies the in-memory Plan: it zips only New and Changed files, deletes Archives for removed files, and writes the Manifest last.
+3. **Deploy** publishes a completed Update tree to Linux over SSH. Use the arrow beside Deploy to save the server, destination and credentials. Verify the first SSH fingerprint out of band. Subsequent deployments take one click. See [Docker setup and test credentials](./DEPLOY.md).
 
 ```text
 Source/                      Update tree/
@@ -59,6 +60,8 @@ A Launcher compares these entries with the player's installation and downloads `
 - Build writes one deflated Archive per New or Changed file, removes obsolete Archives and empty directories, and replaces the Manifest last. [`src/build.rs:run`, `src/build.rs:write_archive`, `src/build.rs:remove_archive`]
 - The application defaults to Dark and remembers the chosen appearance, folders, and hash algorithms. On Windows these settings are stored in `%APPDATA%\Patch Builder\settings.json`. For isolated runs, set `PATCH_BUILDER_CONFIG_DIR` to a separate configuration root. [`src/settings.rs:load`, `src/settings.rs:file`, `src/settings.rs:save`]
 - The workbench shows the Source comparison next to the Build plan, including the Manifest version and Archives to re-zip, reuse, or remove. It uses native folder pickers and opens the Update tree in the system file manager after a successful Build.
+- Deploy requires SSH command execution and Python 3.8+ on Linux. It compares actual compressed bytes by size and SHA-256 without downloading remote Archives. Files are replaced individually, Manifest last. Extra remote files are never deleted.
+- On Windows, the SSH profile, password, optional key passphrase and pinned host fingerprint are protected with DPAPI in `deploy.dat` alongside the preferences. The private key is read from its original path. **Forget connection** removes the saved profile and pin.
 - Scan and Build use half the available logical processors, rounded down to a minimum of one and capped at 12 workers. On Windows they run below normal priority. Build favors faster ZIP compression over the smallest possible download; existing Archives are not recompressed just to change the compression level.
 
 ## Technology

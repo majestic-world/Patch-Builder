@@ -1,6 +1,7 @@
 use gpui::{
     AccessibleAction, Bounds, Context, Div, FontWeight, IntoElement, Render, Role, SharedString,
-    Stateful, Toggled, Window, canvas, deferred, div, point, prelude::*, px, relative, rgba, size, svg,
+    Stateful, Toggled, Window, canvas, deferred, div, point, prelude::*, px, relative, rgba, size,
+    svg,
 };
 
 use super::plan::build_plan;
@@ -35,7 +36,12 @@ impl Render for Workbench {
                 }),
             )
             .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                if view.menu_key(&event.keystroke.key, window, cx) {
+                if view.dialog.is_some() {
+                    if event.keystroke.key == "escape" {
+                        view.act(Action::Close, window, cx);
+                        cx.stop_propagation();
+                    }
+                } else if view.menu_key(&event.keystroke.key, window, cx) {
                     cx.stop_propagation();
                 } else if event.keystroke.key == "escape" && view.session.notice().is_some() {
                     view.act(Action::Dismiss, window, cx);
@@ -68,6 +74,9 @@ impl Render for Workbench {
             )
             .when(self.menu.open, |root| {
                 root.child(self.menu_panel(theme, cx))
+            })
+            .when_some(self.dialog.as_ref(), |root, dialog| {
+                root.child(self.deploy_dialog(dialog, theme, cx))
             })
             .when_some(self.session.notice(), |root, notice| {
                 root.child(
@@ -161,7 +170,9 @@ fn dot_grid(theme: Theme) -> impl IntoElement {
 impl Workbench {
     fn move_focus(&mut self, backward: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
-        if self.session.notice().is_some() {
+        if let Some(dialog) = &self.dialog {
+            self.move_dialog_focus(dialog, backward, window, cx);
+        } else if self.session.notice().is_some() {
             window.focus(self.focus_for(Action::Dismiss), cx);
         } else if backward {
             window.focus_prev(cx);
@@ -244,6 +255,22 @@ impl Workbench {
                         theme,
                         cx,
                     ))
+                    .child(div().w(px(8.)))
+                    .child(
+                        self.button(Action::Deploy, "Deploy to Linux", theme, cx)
+                            .h(px(34.))
+                            .rounded(px(4.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Deploy"),
+                    )
+                    .child(div().w(px(2.)))
+                    .child(
+                        self.button(Action::Configure, "Linux deploy settings", theme, cx)
+                            .size(px(34.))
+                            .px_0()
+                            .rounded(px(4.))
+                            .child(icon("icons/chevron-down.svg", theme.muted, 16.)),
+                    )
                     .child(div().w(px(20.)))
                     .when(cfg!(windows), |bar| {
                         bar.child(super::titlebar::controls(window, theme))
@@ -455,7 +482,7 @@ impl Workbench {
 
     fn primary(&self, action: Action) -> bool {
         match action {
-            Action::Build | Action::Dismiss => true,
+            Action::Build | Action::Dismiss | Action::Save | Action::Trust => true,
             Action::Rescan => !self.session.can_build(),
             _ => false,
         }
@@ -480,6 +507,13 @@ impl Workbench {
             Action::Dismiss => "dismiss-notice",
             Action::Menu => "app-menu",
             Action::Exit => "exit",
+            Action::Deploy => "deploy",
+            Action::Configure => "deploy-settings",
+            Action::Save => "deploy-save",
+            Action::Browse => "deploy-browse",
+            Action::Close => "deploy-close",
+            Action::Trust => "deploy-trust",
+            Action::Forget => "deploy-forget",
         };
         let label = label.into();
         let button = div()

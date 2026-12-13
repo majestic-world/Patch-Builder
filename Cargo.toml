@@ -10,10 +10,15 @@ crc32fast = "1.5"
 dirs = "7.0.0"
 gpui = { package = "gpui-pre", version = "=0.3.15", default-features = false }
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false }
+hex = "0.4"
 rayon = "1.12.0"
 rfd = "0.17.2"
+ring = "0.17"
+russh = { version = "0.66.1", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
+tempfile = "3.27.0"
+tokio = { version = "1", features = ["rt", "net", "time", "io-util"] }
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [build-dependencies]
@@ -21,8 +26,7 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2
 resvg = { version = "0.48", default-features = false }
 winresource = { version = "0.1.31", default-features = false }
 
-[dev-dependencies]
-tempfile = "3.27.0"
+
 
 # Parallel codegen without cross-crate LTO. Measured on a 2 GB Source, fat LTO with one codegen
 # unit scanned and zipped no faster, but took 78 s instead of 10 s to rebuild after an edit: the
@@ -36,5 +40,5 @@ codegen-units = 16
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
