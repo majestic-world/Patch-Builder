@@ -468,6 +468,7 @@ fn deploy_progress(state: Progress, elapsed: Duration, theme: Theme) -> Div {
         Progress::Connecting => ("Connecting via SSH", None, None),
         Progress::ReadingRemote => ("Checking remote folders and file sizes", None, None),
         Progress::Comparing {
+            algorithm,
             checked,
             total,
             hashed,
@@ -475,8 +476,8 @@ fn deploy_progress(state: Progress, elapsed: Duration, theme: Theme) -> Div {
             waiting_for,
         } => {
             let detail = match waiting_for {
-                Some(name) => format!("Waiting for server hash: {name}"),
-                None => "Calculating local SHA-256 hashes…".into(),
+                Some(name) => format!("Waiting for server {algorithm}: {name}"),
+                None => format!("Calculating local {algorithm} checksums…"),
             };
             let fraction = if bytes == 0 {
                 1.

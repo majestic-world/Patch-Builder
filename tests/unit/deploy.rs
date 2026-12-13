@@ -113,6 +113,11 @@ fn linux_incremental_deploy() {
         || remote(r#"cd "$1"; stat -c '%i %y' manifest.json System/a.dat.zip untouched.zip"#);
     let original = stamps();
     remote(r#"test "$(stat -c %a "$1/manifest.json")" = 644"#);
+    let expected = if remote("command -v b3sum || true").is_empty() {
+        Algorithm::Crc32
+    } else {
+        Algorithm::Blake3
+    };
     let updates = std::sync::Mutex::new(Vec::new());
     let repeat = run(&tree, &profile, &|event| {
         updates.lock().unwrap().push(event)
@@ -128,12 +133,14 @@ fn linux_incremental_deploy() {
         .iter()
         .filter_map(|p| match p {
             Progress::Comparing {
+                algorithm,
                 checked,
                 total,
                 hashed,
                 bytes,
                 waiting_for,
             } => {
+                assert_eq!(*algorithm, expected);
                 assert_eq!(*total, 3);
                 assert_eq!(*bytes, first.bytes * 2);
                 if let Some(file) = waiting_for {

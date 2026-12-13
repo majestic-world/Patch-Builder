@@ -11,7 +11,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use ring::digest::{Context, SHA256};
+use crc::{CRC_32_CKSUM, Crc, Table};
 use tokio::runtime::Builder;
 
 use crate::error::{BuildError, io_at};
@@ -56,12 +56,54 @@ impl From<BuildError> for Error {
     }
 }
 
+/// Negotiated once per SSH session, independent of the Source hash selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Algorithm {
+    Blake3,
+    Crc32,
+}
+
+impl fmt::Display for Algorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Blake3 => "BLAKE3",
+            Self::Crc32 => "CRC32",
+        })
+    }
+}
+
+enum Digest {
+    Blake3(blake3::Hash),
+    Crc32(u32),
+}
+
+impl Digest {
+    fn matches(&self, line: &str, item: &Item) -> Option<bool> {
+        let (fields, name) = line.split_once(" ./")?;
+        if name != item.name {
+            return None;
+        }
+        match self {
+            Self::Blake3(local) => Some(*local == blake3::Hash::from_hex(fields.trim_end()).ok()?),
+            Self::Crc32(local) => {
+                // POSIX cksum prints decimal CRC, byte length and file name.
+                let (crc, size) = fields.split_once(' ')?;
+                if size.parse::<u64>().ok()? != item.size {
+                    return None;
+                }
+                Some(*local == crc.parse::<u32>().ok()?)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Progress {
     ReadingLocal,
     Connecting,
     ReadingRemote,
     Comparing {
+        algorithm: Algorithm,
         checked: usize,
         total: usize,
         hashed: u64,
@@ -121,18 +163,49 @@ impl Item {
         Ok(())
     }
 
-    fn digest(&self, buffer: &mut [u8], advance: &dyn Fn(u64)) -> Result<String, BuildError> {
+    fn digest(
+        &self,
+        algorithm: Algorithm,
+        buffer: &mut [u8],
+        advance: &dyn Fn(u64),
+    ) -> Result<Digest, BuildError> {
+        match algorithm {
+            Algorithm::Blake3 => {
+                let mut hasher = blake3::Hasher::new();
+                self.read_chunks(buffer, advance, |chunk| {
+                    hasher.update(chunk);
+                })?;
+                Ok(Digest::Blake3(hasher.finalize()))
+            }
+            Algorithm::Crc32 => {
+                static CRC: Crc<u32, Table<16>> = Crc::<u32, Table<16>>::new(&CRC_32_CKSUM);
+                let mut hasher = CRC.digest();
+                self.read_chunks(buffer, advance, |chunk| hasher.update(chunk))?;
+                // cksum appends the length, least-significant byte first, without
+                // leading zeroes. This is not the Manifest's CRC-32/ISO-HDLC.
+                let length = self.size.to_le_bytes();
+                hasher.update(&length[..length.len() - self.size.leading_zeros() as usize / 8]);
+                Ok(Digest::Crc32(hasher.finalize()))
+            }
+        }
+    }
+
+    fn read_chunks(
+        &self,
+        buffer: &mut [u8],
+        advance: &dyn Fn(u64),
+        mut update: impl FnMut(&[u8]),
+    ) -> Result<(), BuildError> {
         let mut file = File::open(&self.path).map_err(io_at(&self.path))?;
-        let mut digest = Context::new(&SHA256);
         loop {
             let length = file.read(buffer).map_err(io_at(&self.path))?;
             if length == 0 {
                 break;
             }
-            digest.update(&buffer[..length]);
+            update(&buffer[..length]);
             advance(length as u64);
         }
-        Ok(hex::encode(digest.finish()))
+        Ok(())
     }
 }
 

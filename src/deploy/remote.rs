@@ -10,22 +10,30 @@ use russh::{ChannelStream, client};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufStream};
 use tokio::time::timeout;
 
-use super::{Error, IO_TIMEOUT, Item, Notify, Progress, ssh::HostVerifier};
+use super::{Algorithm, Error, IO_TIMEOUT, Item, Notify, Progress, ssh::HostVerifier};
 use crate::workers;
 
 const COMMAND: &str = r#"
 export LC_ALL=C
 unset CDPATH
 fail() { printf 'ERROR %s\n' "$1"; exit 1; }
-for tool in stat sha256sum flock; do
+for tool in stat flock; do
     command -v "$tool" >/dev/null || fail "Missing command: $tool"
 done
+if command -v b3sum >/dev/null; then
+    checksum=b3sum
+elif command -v cksum >/dev/null; then
+    checksum=cksum
+else
+    fail 'Install b3sum or POSIX cksum to compare files.'
+fi
 IFS= read -r root || exit 1
 case "$root" in /*) ;; *) root="./$root" ;; esac
 mkdir -p "$root" && cd -P "$root" || fail "Cannot open remote folder: $root"
 exec 9<.
 flock -n 9 || fail 'Cannot lock remote folder. Is another deploy running?'
 pwd -P
+printf '%s\n' "$checksum"
 while IFS= read -r verb; do
     set --
     while IFS= read -r name && [ -n "$name" ]; do
@@ -43,7 +51,7 @@ while IFS= read -r verb; do
     if [ "$#" -gt 0 ]; then
         case "$verb" in
             stat) stat -c '%s %i %z %n' "$@" || fail 'Cannot inspect remote files' ;;
-            hash) sha256sum "$@" || fail 'Cannot hash remote files' ;;
+            hash) "$checksum" "$@" || fail "Cannot hash remote files using $checksum" ;;
         esac
     fi
     printf 'OK\n'
@@ -57,6 +65,7 @@ pub(super) type Snapshot = HashMap<String, String>;
 
 pub(super) struct Remote {
     stream: Stream,
+    algorithm: Algorithm,
     pub root: String,
 }
 
@@ -80,7 +89,16 @@ impl Remote {
         if !root.starts_with('/') {
             return Err(Error::Failed("Invalid remote working directory.".into()));
         }
-        let mut remote = Self { stream, root };
+        let algorithm = match response(&mut stream).await?.as_str() {
+            "b3sum" => Algorithm::Blake3,
+            "cksum" => Algorithm::Crc32,
+            _ => return Err(Error::Failed("Unsupported remote checksum command.".into())),
+        };
+        let mut remote = Self {
+            stream,
+            root,
+            algorithm,
+        };
         // Lexicographic order puts each ancestor before its descendants. Never
         // traverse a link below the selected root, including on a first upload.
         let parents: BTreeSet<_> = items
@@ -147,6 +165,7 @@ impl Remote {
         snapshot: &Snapshot,
         progress: &Notify<'_>,
     ) -> Result<Vec<&'a Item>, Error> {
+        let algorithm = self.algorithm;
         let mut changed = vec![true; items.len()];
         let mut candidates = Vec::new();
         let mut bytes = 0;
@@ -164,6 +183,7 @@ impl Remote {
         let mut hashed = 0;
         let report = |checked, hashed, waiting_for| {
             progress(Progress::Comparing {
+                algorithm,
                 checked,
                 total: items.len(),
                 hashed,
@@ -173,7 +193,7 @@ impl Remote {
         };
         report(checked, hashed, None);
         for batch in candidates.chunks(BATCH) {
-            // sha256sum can buffer stdout until it exits. Pipeline smaller groups
+            // Checksum tools can buffer stdout until exit. Pipeline smaller groups
             // for large Archives, without adding a network round trip per group.
             let mut groups = Vec::new();
             let mut start = 0;
@@ -201,7 +221,7 @@ impl Remote {
                     .par_iter()
                     .map_init(
                         || vec![0; 256 * 1024],
-                        |buffer, &index| items[index].digest(buffer, &advance),
+                        |buffer, &index| items[index].digest(algorithm, buffer, &advance),
                     )
                     .collect::<Result<Vec<_>, _>>()
             })?;
@@ -212,19 +232,10 @@ impl Remote {
                     let item = &items[index];
                     report(checked, hashed, Some(item.name.clone()));
                     let line = response(&mut self.stream).await?;
-                    let Some((hash, name)) = line.split_once("  ./") else {
-                        return Err(Error::Failed("Invalid sha256sum response.".into()));
-                    };
-                    if name != item.name
-                        || hash.len() != 64
-                        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-                    {
-                        return Err(Error::Failed(format!(
-                            "Invalid checksum for {}.",
-                            item.name
-                        )));
-                    }
-                    changed[index] = hash != local.next().expect("one local digest per candidate");
+                    let digest = local.next().expect("one local digest per candidate");
+                    changed[index] = !digest.matches(&line, item).ok_or_else(|| {
+                        Error::Failed(format!("Invalid {algorithm} checksum for {}.", item.name))
+                    })?;
                     checked += 1;
                     hashed += item.size;
                 }

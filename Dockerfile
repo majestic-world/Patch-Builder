@@ -1,6 +1,6 @@
 # Local integration fixture only. Never expose these accounts to a network.
 FROM alpine:3.22
-RUN apk add --no-cache openssh-server openssh-keygen \
+RUN apk add --no-cache openssh-server openssh-keygen b3sum \
     && adduser -D deploy && adduser -D both \
     && printf 'deploy:patch-test\nboth:patch-test\n' | chpasswd \
     && printf '%s\n' 'PermitRootLogin no' 'PasswordAuthentication yes' \

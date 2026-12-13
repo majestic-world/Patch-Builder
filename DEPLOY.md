@@ -29,6 +29,8 @@ Se já criou `patch-builder-deploy` com o Dockerfile anterior, não precisa apag
 docker exec patch-builder-deploy sh -ec 'cd /etc/ssh; if ! grep -q "^Subsystem sftp " sshd_config; then sed -i "1i Subsystem sftp internal-sftp" sshd_config; fi; /usr/sbin/sshd -t; kill -HUP 1'
 ```
 
+A imagem nova inclui `b3sum`. Em um contêiner Alpine antigo, o deploy usa CRC32 automaticamente. Para habilitar BLAKE3 sem recriar o contêiner, execute `docker exec patch-builder-deploy apk add --no-cache b3sum`.
+
 ## Configurar o app
 
 1. Escolha uma pasta **Source** com alguns arquivos pequenos e outra pasta **Update tree** fora dela. Execute **Build** quando houver alterações pendentes.
@@ -81,6 +83,8 @@ O teste usa uma pasta própria em `/tmp` no contêiner. Para reutilizar o mesmo 
 
 ## Servidor real
 
-O usuário precisa de leitura e escrita na pasta remota, execução de comandos SSH e SFTP com renomeação atômica (`posix-rename@openssh.com`). O app usa `sh`, `mkdir`, `flock`, `stat` e `sha256sum`, disponíveis inclusive no Alpine da imagem de teste. Não é necessário instalar um agente ou interpretador adicional. `flock` impede dois deploys simultâneos na mesma pasta. Use uma pasta dedicada: arquivos publicados recebem permissão `0644`.
+O usuário precisa de leitura e escrita na pasta remota, execução de comandos SSH e SFTP com renomeação atômica (`posix-rename@openssh.com`). O app usa `sh`, `mkdir`, `flock`, `stat` e um dos comandos de comparação abaixo. `flock` impede dois deploys simultâneos na mesma pasta. Use uma pasta dedicada: arquivos publicados recebem permissão `0644`.
 
-O app compara os ZIPs listados no manifest local e o próprio `manifest.json`. Arquivos ausentes ou com tamanho diferente entram direto no envio. Para os demais, os dois computadores calculam SHA-256 dos bytes reais em paralelo. Só os hashes voltam pela rede. A comparação relê os dados de mesmo tamanho a cada deploy; o tempo depende dos discos e CPUs. O app não remove arquivos extras. Substitui cada arquivo por renomeação e publica o manifest por último. Não há transação única da pasta: se houver interrupção, repita o deploy para concluir.
+A cada conexão, o Builder escolhe **BLAKE3** se `b3sum` estiver no `PATH` do usuário SSH. Caso contrário, usa **CRC32** com o `cksum` POSIX, disponível no BusyBox e no GNU Coreutils. A modal mostra o algoritmo durante a comparação. O CRC32 do `cksum` inclui o comprimento do arquivo e difere do CRC32 do manifest. Serve para detectar alterações acidentais, não para autenticar conteúdo. Se o comando escolhido falhar, o deploy é interrompido.
+
+O app compara os ZIPs listados no manifest local e o próprio `manifest.json`. Arquivos ausentes ou com tamanho diferente entram direto no envio. Para os demais, os dois computadores calculam o mesmo hash dos bytes reais em paralelo, sem baixar os ZIPs. A comparação relê os dados de mesmo tamanho a cada deploy; o tempo depende dos discos e CPUs. O app não remove arquivos extras. Substitui cada arquivo por renomeação e publica o manifest por último. Não há transação única da pasta: se houver interrupção, repita o deploy para concluir.
