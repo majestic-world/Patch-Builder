@@ -1,12 +1,17 @@
 use super::*;
 
 #[test]
-fn old_settings_default_to_blake3() {
+fn first_run_defaults_to_dark() {
+    assert!(Settings::default().dark_theme);
+}
+
+#[test]
+fn old_settings_default_to_blake3_and_dark() {
     let settings: Settings = serde_json::from_str(r#"{"source":"client","update_tree":"updates"}"#).unwrap();
     assert_eq!(settings.source, "client");
     assert_eq!(settings.update_tree, "updates");
     assert_eq!(settings.hash_algorithm, HashAlgorithm::Blake3);
-    assert!(!settings.dark_theme);
+    assert!(settings.dark_theme);
 }
 
 #[test]

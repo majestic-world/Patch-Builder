@@ -8,16 +8,24 @@ use serde::{Deserialize, Serialize};
 
 use crate::manifest::HashAlgorithm;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
-    #[serde(default)]
     pub source: String,
-    #[serde(default)]
     pub update_tree: String,
-    #[serde(default)]
     pub hash_algorithm: HashAlgorithm,
-    #[serde(default)]
     pub dark_theme: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            source: String::new(),
+            update_tree: String::new(),
+            hash_algorithm: HashAlgorithm::default(),
+            dark_theme: true,
+        }
+    }
 }
 
 /// `%APPDATA%\Patch Builder\settings.json` on Windows; the platform config folder elsewhere.
