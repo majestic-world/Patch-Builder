@@ -1,0 +1,71 @@
+//! GPUI startup, embedded resources, and native folder selection.
+
+use std::borrow::Cow;
+use std::path::Path;
+
+use gpui::{App, AssetSource, Bounds, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, px, size};
+use rfd::AsyncFileDialog;
+
+pub const UI_FONT: &str = "Inter";
+pub const MONO_FONT: &str = "JetBrains Mono";
+
+macro_rules! icons {
+    ($($name:literal),+ $(,)?) => {
+        const ICONS: &[(&str, &[u8])] = &[
+            $((concat!("icons/", $name, ".svg"), include_bytes!(concat!("../ui/icons/", $name, ".svg"))),)+
+        ];
+    };
+}
+
+icons!(
+    "chevron-down", "chevron-right", "chevron-up", "chevrons-up-down", "file",
+    "folder", "folder-filled", "logo-mark", "moon", "play", "refresh", "sun",
+);
+
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        Ok(ICONS.iter().find(|(name, _)| *name == path).map(|(_, data)| Cow::Borrowed(*data)))
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(ICONS.iter().filter(|(name, _)| name.starts_with(path)).map(|(name, _)| (*name).into()).collect())
+    }
+}
+
+pub fn initialize(cx: &mut App) -> gpui::Result<()> {
+    let fonts: &[&[u8]] = &[
+        include_bytes!("../ui/fonts/Inter-Regular.ttf"),
+        include_bytes!("../ui/fonts/Inter-Medium.ttf"),
+        include_bytes!("../ui/fonts/Inter-SemiBold.ttf"),
+        include_bytes!("../ui/fonts/Inter-Bold.ttf"),
+        include_bytes!("../ui/fonts/JetBrainsMono-Regular.ttf"),
+    ];
+    cx.text_system().add_fonts(fonts.iter().map(|data| Cow::Borrowed(*data)).collect())?;
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+    Ok(())
+}
+
+pub fn window_options(title: &str, cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))),
+        window_min_size: Some(size(px(1040.), px(600.))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::from(title.to_owned())),
+            appears_transparent: false,
+            traffic_light_position: None,
+        }),
+        ..Default::default()
+    }
+}
+
+pub fn folder_dialog(window: &Window, title: &str, current: &Path) -> AsyncFileDialog {
+    let dialog = AsyncFileDialog::new().set_title(title).set_parent(window);
+    if current.as_os_str().is_empty() { dialog } else { dialog.set_directory(current) }
+}
