@@ -30,30 +30,40 @@ export component PathField inherits VerticalLayout {
             clicked => { root.pick(); }
         }
 
-        Image {
-            x: 16px;
-            width: 20px;
-            height: 20px;
-            source: @image-url("icons/folder.svg");
-            colorize: Theme.icon;
-        }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 14px;
+            spacing: 16px;
 
-        Text {
-            x: 52px;
-            width: parent.width - self.x - 48px;
-            text: root.path == "" ? root.placeholder : root.path;
-            font-size: 14.75px;
-            color: root.path == "" ? Theme.muted : Theme.ink;
-            overflow: elide;
-            vertical-alignment: center;
-        }
+            VerticalLayout {
+                alignment: center;
 
-        Image {
-            x: parent.width - self.width - 14px;
-            width: 16px;
-            height: 16px;
-            source: @image-url("icons/chevron-down.svg");
-            colorize: Theme.icon;
+                Image {
+                    width: 20px;
+                    height: 20px;
+                    source: @image-url("icons/folder.svg");
+                    colorize: Theme.icon;
+                }
+            }
+
+            Text {
+                min-width: 0;
+                preferred-width: 0;
+                horizontal-stretch: 1;
+                text: root.path == "" ? root.placeholder : root.path;
+                font-size: 14.75px;
+                color: root.path == "" ? Theme.muted : Theme.ink;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: "Browse…";
+                font-size: 12.75px;
+                font-weight: 600;
+                color: root.enabled ? Theme.ink-soft : Theme.muted;
+                vertical-alignment: center;
+            }
         }
     }
 }
