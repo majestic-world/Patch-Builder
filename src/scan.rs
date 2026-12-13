@@ -12,6 +12,7 @@ use rayon::prelude::*;
 use crate::comparison::{ComparedFile, FileStatus};
 use crate::error::{BuildError, io_at};
 use crate::manifest::{self, Entry, HashAlgorithm, Manifest};
+use crate::workers;
 
 /// What the next Build publishes, as found by the last Scan.
 #[derive(Debug)]
@@ -84,6 +85,10 @@ pub fn read_manifest(update_tree: &Path) -> Result<Option<Manifest>, BuildError>
 ///
 /// `on_progress(done, total)` reports Source bytes hashed; it is called from worker threads.
 pub fn run(source: &Path, update_tree: &Path, algorithm: HashAlgorithm, on_progress: &(dyn Fn(u64, u64) + Sync)) -> Result<Plan, BuildError> {
+    workers::run(|| scan(source, update_tree, algorithm, on_progress))
+}
+
+fn scan(source: &Path, update_tree: &Path, algorithm: HashAlgorithm, on_progress: &(dyn Fn(u64, u64) + Sync)) -> Result<Plan, BuildError> {
     check_folders(source, update_tree)?;
     let found = walk(source)?;
     let previous = read_manifest(update_tree)?;

@@ -1,7 +1,7 @@
 //! A Build: applies the last Scan's Plan to the Update tree, re-zipping only New and Changed files.
 
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -13,6 +13,7 @@ use crate::comparison::{ComparedFile, FileStatus};
 use crate::error::{BuildError, io_at};
 use crate::manifest::{self, HashAlgorithm, Manifest};
 use crate::scan::{self, Plan};
+use crate::workers;
 
 pub struct Report {
     /// The Manifest the Update tree holds after the Build.
@@ -28,6 +29,10 @@ pub struct Report {
 /// re-zip no longer matches its scanned hash: the Manifest must describe exactly what the Archives hold.
 /// `on_progress(done, total)` reports bytes of re-zipped files as they are read; it is called from worker threads.
 pub fn run(plan: &Plan, on_progress: &(dyn Fn(u64, u64) + Sync)) -> Result<Report, BuildError> {
+    workers::run(|| publish(plan, on_progress))
+}
+
+fn publish(plan: &Plan, on_progress: &(dyn Fn(u64, u64) + Sync)) -> Result<Report, BuildError> {
     if scan::read_manifest(&plan.update_tree)? != plan.previous {
         return Err(BuildError::UpdateTreeChanged);
     }
@@ -37,18 +42,24 @@ pub fn run(plan: &Plan, on_progress: &(dyn Fn(u64, u64) + Sync)) -> Result<Repor
     let verify_reused = plan.previous.as_ref().is_some_and(|previous| {
         previous.hash_algorithm == HashAlgorithm::Crc32 && plan.algorithm.blake3()
     });
-    let mut pending: Vec<&ComparedFile> = plan.files.iter().filter(|file| {
-        file.status != FileStatus::Unchanged
-            || (verify_reused && !scan::archive_matches_blake3(
+    let mut pending: Vec<&ComparedFile> = if verify_reused {
+        plan.files.par_iter().filter(|file| {
+            file.status != FileStatus::Unchanged || !scan::archive_matches_blake3(
                 &manifest::archive_path(&plan.update_tree, &file.path), &file.hash,
-            ))
-    }).collect();
+            )
+        }).collect()
+    } else {
+        plan.files.iter().filter(|file| file.status != FileStatus::Unchanged).collect()
+    };
     pending.sort_unstable_by_key(|file| std::cmp::Reverse(file.size));
     let total = pending.iter().map(|file| file.size).sum();
     let done = AtomicU64::new(0);
     let advance = |bytes: u64| on_progress(done.fetch_add(bytes, Ordering::Relaxed) + bytes, total);
     on_progress(0, total);
-    pending.par_iter().try_for_each(|file| write_archive(plan, file, &advance))?;
+    pending.par_iter().try_for_each_init(
+        || vec![0; 256 * 1024],
+        |buffer, file| write_archive(plan, file, buffer, &advance),
+    )?;
 
     let mut removed_archives = 0;
     for path in &plan.removed {
@@ -71,27 +82,13 @@ pub fn run(plan: &Plan, on_progress: &(dyn Fn(u64, u64) + Sync)) -> Result<Repor
     Ok(Report { manifest, manifest_written, rezipped: pending.len() as u64, removed_archives })
 }
 
-/// Hashes everything it reads, to prove the zipped bytes are the scanned ones, and reports each read's size.
-struct HashingReader<'a, R> {
-    inner: R,
-    hashers: scan::Hashers,
-    bytes_read: u64,
-    on_read: &'a (dyn Fn(u64) + Sync),
-}
-
-impl<R: Read> Read for HashingReader<'_, R> {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let read = self.inner.read(buffer)?;
-        self.hashers.update(&buffer[..read]);
-        self.bytes_read += read as u64;
-        (self.on_read)(read as u64);
-        Ok(read)
-    }
-}
-
-/// Zips one Source file under its own name, then moves the result over the old Archive.
-/// `on_read(bytes)` follows the Source bytes compressed so far.
-fn write_archive(plan: &Plan, file: &ComparedFile, on_read: &(dyn Fn(u64) + Sync)) -> Result<(), BuildError> {
+/// Hash and compress the same chunks, then replace the Archive only after verification.
+fn write_archive(
+    plan: &Plan,
+    file: &ComparedFile,
+    buffer: &mut [u8],
+    on_read: &(dyn Fn(u64) + Sync),
+) -> Result<(), BuildError> {
     let archive = manifest::archive_path(&plan.update_tree, &file.path);
     let folder = archive.parent().expect("Archives live inside the Update tree");
     fs::create_dir_all(folder).map_err(io_at(folder))?;
@@ -102,20 +99,31 @@ fn write_archive(plan: &Plan, file: &ComparedFile, on_read: &(dyn Fn(u64) + Sync
     let source: PathBuf = plan.source.join(&file.path);
 
     let written = (|| -> io::Result<((String, Option<String>), u64)> {
-        let mut zip = ZipWriter::new(BufWriter::new(File::create(&staging)?));
+        let mut input = File::open(&source)?;
+        let mut zip = ZipWriter::new(BufWriter::with_capacity(128 * 1024, File::create(&staging)?));
         let options = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Deflated)
-            .large_file(file.size >= u64::from(u32::MAX));
+            .compression_level(Some(1))
+            // Fast Deflate can encode a literal in nine bits. Reserve ZIP64 for the output too.
+            .large_file(file.size >= u64::from(u32::MAX) / 9 * 8);
         zip.start_file(name, options)?;
-        let mut reader = HashingReader {
-            inner: BufReader::with_capacity(1 << 20, File::open(&source)?),
-            hashers: scan::Hashers::new(plan.algorithm.blake3(), plan.algorithm.crc32()),
-            bytes_read: 0,
-            on_read,
-        };
-        io::copy(&mut reader, &mut zip)?;
+        let mut hashers = scan::Hashers::new(plan.algorithm.blake3(), plan.algorithm.crc32());
+        let mut bytes_read = 0;
+        loop {
+            let read = match input.read(buffer) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            let chunk = &buffer[..read];
+            hashers.update(chunk);
+            zip.write_all(chunk)?;
+            bytes_read += read as u64;
+            on_read(read as u64);
+        }
         zip.finish()?.flush()?;
-        Ok((reader.hashers.finish().selected(plan.algorithm), reader.bytes_read))
+        Ok((hashers.finish().selected(plan.algorithm), bytes_read))
     })();
     let outcome = match written {
         Ok(((hash, crc32), size)) if hash == file.hash && crc32 == file.crc32 && size == file.size => {

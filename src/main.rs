@@ -12,6 +12,7 @@ mod session;
 mod settings;
 mod tree;
 mod workbench;
+mod workers;
 
 fn main() {
     workbench::run(std::env::args().skip(1).any(|arg| arg == "--preview"));

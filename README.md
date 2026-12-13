@@ -59,6 +59,7 @@ A Launcher compares these entries with the player's installation and downloads `
 - Build writes one deflated Archive per New or Changed file, removes obsolete Archives and empty directories, and replaces the Manifest last. [`src/build.rs:run`, `src/build.rs:write_archive`, `src/build.rs:remove_archive`]
 - The application defaults to Dark and remembers the chosen appearance, folders, and hash algorithms. On Windows these settings are stored in `%APPDATA%\Patch Builder\settings.json`. For isolated runs, set `PATCH_BUILDER_CONFIG_DIR` to a separate configuration root. [`src/settings.rs:load`, `src/settings.rs:file`, `src/settings.rs:save`]
 - The workbench shows the Source comparison next to the Build plan, including the Manifest version and Archives to re-zip, reuse, or remove. It uses native folder pickers and opens the Update tree in the system file manager after a successful Build.
+- Scan and Build use half the available logical processors, rounded down to a minimum of one and capped at 12 workers. On Windows they run below normal priority. Build favors faster ZIP compression over the smallest possible download; existing Archives are not recompressed just to change the compression level.
 
 ## Technology
 

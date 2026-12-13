@@ -8,6 +8,7 @@ use crate::manifest;
 
 #[derive(Debug)]
 pub enum BuildError {
+    Workers(String),
     SourceNotAFolder(PathBuf),
     OverlappingFolders,
     SymbolicLink(PathBuf),
@@ -27,6 +28,7 @@ const RESCAN: &str = "Rescan before building.";
 impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Workers(error) => write!(f, "Cannot start the patch workers: {error}"),
             Self::SourceNotAFolder(path) => write!(f, "The Source {} is not a folder.", path.display()),
             Self::OverlappingFolders => f.write_str("The Source and the Update tree must not be inside each other."),
             Self::SymbolicLink(path) => {
